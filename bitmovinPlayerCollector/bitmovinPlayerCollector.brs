@@ -10,6 +10,7 @@ sub init()
   m.AD_STATE = getAdStateName()
   m.adBreakTypes = getBitmovinAdBreakTypes()
   m.csaiAdPhases = getCsaiAdPhases()
+  m.adQuartiles = getBitmovinAdQuartiles()
   m.adBreakTimeDuringStartup = 0
   m.startupTimerAtAdBreakBegin = -1
   resetCsaiAdBreakHelperVariables()
@@ -96,6 +97,10 @@ sub setUpObservers()
   m.player.observeFieldScoped("destroy", "onDestroy")
 
   m.player.observeFieldScoped("adBreakStarted", "onAdBreakStarted")
+  m.player.observeFieldScoped("adStarted", "onAdStarted")
+  m.player.observeFieldScoped("adQuartile", "onAdQuartile")
+  m.player.observeFieldScoped("adFinished", "onAdFinished")
+  m.player.observeFieldScoped("adSkipped", "onAdSkipped")
   m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
@@ -120,6 +125,10 @@ sub unobserveFields(isDestroy = false)
     m.player.unobserveFieldScoped("destroy")
 
     m.player.unobserveFieldScoped("adBreakStarted")
+    m.player.unobserveFieldScoped("adStarted")
+    m.player.unobserveFieldScoped("adQuartile")
+    m.player.unobserveFieldScoped("adFinished")
+    m.player.unobserveFieldScoped("adSkipped")
     m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
@@ -896,6 +905,8 @@ sub onAdBreakStarted()
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
   markCsaiAdBreakStartDuringStartup()
+
+  m.collectorCore.callFunc("csaiOnAdBreakBegin", { timeOffset: adBreak.scheduleTime })
 end sub
 
 sub sendAdStateSample()
@@ -916,6 +927,7 @@ end sub
 ' An unload, error or destroy cuts a break short without adBreakFinished. Callers conclude the
 ' ad state sample.
 sub closeCsaiAdBreakForTeardown()
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then m.collectorCore.callFunc("csaiOnAdBreakEnd")
   markCsaiAdBreakEndDuringStartup()
   resetCsaiAdBreakHelperVariables()
   if m.currentState <> m.AD_STATE then return
@@ -925,8 +937,74 @@ sub closeCsaiAdBreakForTeardown()
   m.collectorCore.playerState = m.currentState
 end sub
 
+' For the ad samples only; the ad state sample is one per break
+sub onAdStarted()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted))
+end sub
+
+' Maps adStarted to the ad shape csaiOnAdBegin reads (THEO's Ad). The SDK leaves its own
+' ad.id/clickThroughUrl empty; RAF's ad is at ad.data.ad (device-verified).
+function toCsaiAd(adEvent) as dynamic
+  rafContext = adEvent?.ad?.data
+  rafAd = rafContext?.ad
+  if rafAd = invalid then return invalid
+
+  return {
+    id: nonEmptyOrInvalid(rafAd.adid),
+    adSystem: nonEmptyOrInvalid(rafAd.adsystem),
+    duration: rafAd.duration,
+    creativeId: nonEmptyOrInvalid(rafAd.creativeid),
+    clickThrough: nonEmptyOrInvalid(rafAd.clickthrough),
+    resourceUri: nonEmptyOrInvalid(rafContext.adserver),
+    type: "linear",
+    ' THEO's customData is this same RAF ad
+    customData: rafAd,
+    mimeType: getFirstStreamMimeType(rafAd.streams)
+  }
+end function
+
+' RAF does not say which stream it plays; renditions share their container
+function getFirstStreamMimeType(streams) as dynamic
+  if type(streams) <> "roArray" or streams.Count() = 0 then return invalid
+  return nonEmptyOrInvalid(streams[0]?.mimetype)
+end function
+
+' RAF sends "" for VAST elements that are missing, so empty means absent
+function nonEmptyOrInvalid(value) as dynamic
+  if value = invalid then return invalid
+  if GetInterface(value, "ifString") <> invalid and value = "" then return invalid
+  return value
+end function
+
+sub onAdQuartile()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  quartile = m.player.adQuartile?.quartile
+  if quartile = m.adQuartiles.FIRST
+    m.collectorCore.callFunc("csaiOnAdFirstQuartile")
+  else if quartile = m.adQuartiles.MIDPOINT
+    m.collectorCore.callFunc("csaiOnAdMidpoint")
+  else if quartile = m.adQuartiles.THIRD
+    m.collectorCore.callFunc("csaiOnAdThirdQuartile")
+  end if
+end sub
+
+sub onAdFinished()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+  m.collectorCore.callFunc("csaiOnAdEnd")
+end sub
+
+sub onAdSkipped()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+  m.collectorCore.callFunc("csaiOnAdSkip")
+end sub
+
 sub onAdBreakFinished()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  m.collectorCore.callFunc("csaiOnAdBreakEnd")
   markCsaiAdBreakEndDuringStartup()
   restartVideoStartTimeoutIfRunning()
 
