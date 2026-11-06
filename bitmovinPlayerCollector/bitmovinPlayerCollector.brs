@@ -101,6 +101,7 @@ sub setUpObservers()
   m.player.observeFieldScoped("adQuartile", "onAdQuartile")
   m.player.observeFieldScoped("adFinished", "onAdFinished")
   m.player.observeFieldScoped("adSkipped", "onAdSkipped")
+  m.player.observeFieldScoped("adError", "onAdError")
   m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
@@ -129,6 +130,7 @@ sub unobserveFields(isDestroy = false)
     m.player.unobserveFieldScoped("adQuartile")
     m.player.unobserveFieldScoped("adFinished")
     m.player.unobserveFieldScoped("adSkipped")
+    m.player.unobserveFieldScoped("adError")
     m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
@@ -934,6 +936,29 @@ sub applyAdBreakPositionToSample(sample)
   sample.videoTimeStart = m.videoTimeAtAdBreakStart
   sample.videoTimeEnd = m.videoTimeAtAdBreakStart
 end sub
+
+' Errors outside a break (NoAdsError, AdManifestLoadError) have no ad and are dropped
+sub onAdError()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  ' RAF's Error tracking context; not device-verified, same keys THEO reads
+  rafError = m.player.adError?.data
+  errorCode = invalid
+  errorMessage = invalid
+  if rafError <> invalid
+    errorCode = toIntegerErrorCode(rafError.errcode)
+    errorMessage = rafError.errmsg
+  end if
+
+  m.collectorCore.callFunc("csaiOnAdError", { errorCode: errorCode, errorMessage: errorMessage })
+end sub
+
+function toIntegerErrorCode(value) as dynamic
+  if value = invalid then return invalid
+  if GetInterface(value, "ifString") <> invalid then return CInt(Val(value))
+  if GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid then return CInt(value)
+  return invalid
+end function
 
 ' An unload, error, destroy or RAF Close cuts a break short without adBreakFinished. Callers conclude the
 ' ad state sample.

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 - Ad state tracking for client-side ad breaks on the Bitmovin player collector. A post-roll's ad state ends with the `finished` that Bitmovin Player Roku SDK 1.92.0 or later sends after the break
-- Client-side ad tracking (CSAI, Roku Advertising Framework) for the Bitmovin player collector: one ad sample per ad, with position, pod position, quartiles, completion, skip and close (Back, or an unload, error or destroy during the ad). `adTagUrl` is the ad tag configured for the break and needs Bitmovin Player Roku SDK 1.92.0 or later; it is empty with earlier SDKs. A VAST post-roll is reported with `adPosition` `post` from SDK 1.92.0, earlier SDKs report it as `pre`. IMA DAI ad breaks are not tracked automatically; use the existing SSAI API for them
+- Client-side ad tracking (CSAI, Roku Advertising Framework) for the Bitmovin player collector: one ad sample per ad, with position, pod position, quartiles, completion, skip, close (Back, or an unload, error or destroy during the ad) and ad errors. `adTagUrl` is the ad tag configured for the break and needs Bitmovin Player Roku SDK 1.92.0 or later; it is empty with earlier SDKs. A VAST post-roll is reported with `adPosition` `post` from SDK 1.92.0, earlier SDKs report it as `pre`. IMA DAI ad breaks are not tracked automatically; use the existing SSAI API for them
 
 ### Fixed
 - Bitmovin player collector counting client-side ad playback as content `played` time and ad buffering as content rebuffering
