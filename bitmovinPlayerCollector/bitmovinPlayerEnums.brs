@@ -15,3 +15,17 @@ function getPlayerControls()
   }
   return controlStates
 end function
+
+' The collector's own state for the time a CSAI ad break holds the screen. The SDK has no such
+' state: it reports the ad's own playback as playing/stalling/paused.
+function getAdStateName()
+  return "ad"
+end function
+
+' `adBreak.type` values of the SDK's adBreakStarted/adBreakFinished events
+function getBitmovinAdBreakTypes()
+  return {
+    RAF: "rafAdBreak",
+    IMA_DAI: "imaDaiAdBreak"
+  }
+end function

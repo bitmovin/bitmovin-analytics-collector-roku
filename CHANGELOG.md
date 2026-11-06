@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [unreleased]
 
+### Fixed
+- Bitmovin player collector counting client-side ad playback as content `played` time and ad buffering as content rebuffering
+- `videoStartupTime` on the Bitmovin player collector measured up to the start of a client-side pre-roll instead of the content, and a second `startup` sample sent at a post-roll
+- Bitmovin player collector sending `playing` heartbeats indefinitely after a client-side post-roll
+
 ## v2.31.0
 
 ### Added
