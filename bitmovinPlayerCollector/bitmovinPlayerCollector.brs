@@ -644,16 +644,9 @@ end sub
 sub onSourceUnloaded()
   ' Read before handleIntermediateState() marks the state timer again.
   durationInFinalState = getDuration(m.playerStateTimer)
-  wasInAdState = m.currentState = m.AD_STATE
 
   handleIntermediateState(m.currentState)
   m.videoStartUpTime = -1
-
-  if wasInAdState
-    ' Otherwise the time until the next load's ready would be sent as ad time
-    transitionToState(m.playerStates.READY)
-    m.collectorCore.playerState = m.currentState
-  end if
 
   ' The player writes its "error" field a few ms after this unload (AN-5074), by
   ' which time the app may already have loaded a failover source and moved the
@@ -941,6 +934,11 @@ end sub
 sub closeCsaiAdBreakForTeardown()
   markCsaiAdBreakEndDuringStartup()
   resetCsaiAdBreakHelperVariables()
+  if m.currentState <> m.AD_STATE then return
+
+  ' Otherwise the next source's first state change sends the time since the teardown as ad time
+  transitionToState(m.playerStates.READY)
+  m.collectorCore.playerState = m.currentState
 end sub
 
 sub onAdStarted()

@@ -2003,6 +2003,43 @@ namespace tests
       m.assertEqual(m.node.currentState, "ready")
     end function
 
+    @it("leaves the ad state when an error cuts a break short without an unload first")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      'bs:disable-next-line
+      m.node.didAttemptPlay = true
+      'bs:disable-next-line
+      m.node.didVideoPlay = true
+      'bs:disable-next-line
+      m.node.pendingErrorSession = invalid
+      m.mockPlayer.error = { code: 1000, message: "network error" }
+      m.mockPlayer.playerState = "error"
+      m.mockPlayer.callFunc = function(functionName as string, arg = invalid)
+        if functionName = "getConfig" then return { autoplay: true }
+        if functionName = "getCurrentTime" then return 0
+        return invalid
+      end function
+
+      'bs:disable-next-line
+      onError()
+
+      'bs:disable-next-line
+      m.assertFalse(m.node.isCsaiAdBreakActive)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ready")
+      m.assertEqual(m.node.collectorCore.playerState, "ready")
+
+      ' The next source's first state change: staying in the ad state would have sent the gap as ad time
+      m.mockPlayer.playerState = "ready"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      for each sample in getSentStateSamples(core)
+        m.assertNotEqual(sample.state, "ad")
+      end for
+    end function
+
     @it("reports an open ad state as played ad time, pinned to the break position, on destroy")
     function _()
       core = stubCollectorCore(m.node)
