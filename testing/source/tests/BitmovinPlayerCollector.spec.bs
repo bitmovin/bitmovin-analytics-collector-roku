@@ -2442,6 +2442,32 @@ namespace tests
       m.assertEqual(m.node.csaiAdPhase, "none")
     end function
 
+    @it("reports a player error during a CSAI ad as an ad error before closing the break, as in THEO")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      'bs:disable-next-line
+      m.node.pendingErrorSession = invalid
+      m.mockPlayer.error = { code: 1000, message: "some error" }
+
+      'bs:disable-next-line
+      onError()
+
+      adErrorIndex = -1
+      breakEndIndex = -1
+      for i = 0 to core.calls.Count() - 1
+        entry = core.calls[i]
+        if entry.name = "csaiOnAdError"
+          adErrorIndex = i
+          m.assertEqual(entry.arg.errorCode, 1000)
+          m.assertEqual(entry.arg.errorMessage, "some error")
+        end if
+        if entry.name = "csaiOnAdBreakEnd" then breakEndIndex = i
+      end for
+      m.assertTrue(adErrorIndex >= 0)
+      m.assertTrue(breakEndIndex > adErrorIndex)
+    end function
+
     @it("reports an open ad state as played ad time, pinned to the break position, on destroy")
     function _()
       core = stubCollectorCore(m.node)

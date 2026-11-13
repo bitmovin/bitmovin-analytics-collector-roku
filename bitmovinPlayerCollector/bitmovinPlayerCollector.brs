@@ -506,6 +506,8 @@ sub sendErrorSample(transformedErrorSample, duration)
     ' Stop collecting data
     m.observersTornDown = true
     unobserveFields()
+    ' As in THEO; closing the break below would discard the ad's sample
+    m.collectorCore.callFunc("csaiOnAdError", { errorCode: transformedErrorSample.errorCode, errorMessage: transformedErrorSample.errorMessage })
     m.collectorCore.callFunc("onError", transformedErrorSample)
     m.collectorCore.callFunc("adBreakEnd")
     ' An SDK error without an unload first leaves the CSAI break open
