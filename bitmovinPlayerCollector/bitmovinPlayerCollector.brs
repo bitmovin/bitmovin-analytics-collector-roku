@@ -198,6 +198,7 @@ sub handlePreviousState(previousState)
   else if previousState = m.AD_STATE
     sendAdStateSample()
     updateSample({ videoBitrate: m.currentVideoBitrate })
+    m.videoTimeAtAdBreakStart = invalid
   end if
 end sub
 
@@ -673,7 +674,8 @@ end sub
 sub startVideoStartUpTimer()
   m.videoStartupTimer = createObject("roTimeSpan")
   m.adBreakTimeDuringStartup = 0
-  m.startupTimerAtAdBreakBegin = -1
+  ' A restart inside a startup break (e.g. play during a pre-roll) keeps the rest of the break excluded
+  if m.startupTimerAtAdBreakBegin >= 0 then m.startupTimerAtAdBreakBegin = 0
 end sub
 
 function isVideoStartupMeasurementRunning() as boolean

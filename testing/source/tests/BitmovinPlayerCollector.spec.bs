@@ -1878,6 +1878,9 @@ namespace tests
       m.assertEqual(m.node.currentState, "playing")
       m.assertEqual(m.node.collectorCore.playerState, "playing")
       m.assertTrue(hasCapturedBitrate(core, 9728000))
+      ' Stale otherwise, for anything that pins a later sample to the break position
+      'bs:disable-next-line
+      m.assertInvalid(m.node.videoTimeAtAdBreakStart)
     end function
 
     @it("returns to finished after a post-roll, since the SDK leaves playerState at playing")
@@ -1924,6 +1927,35 @@ namespace tests
       m.assertEqual(samples.Count(), 1)
       m.assertEqual(samples[0].state, "startup")
       m.assertEqual(samples[0].videoStartupTime, 1700)
+    end function
+
+    @it("keeps the rest of a pre-roll out of the startup time when a play restarts the measurement mid-break")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      giveStartupMeasurement(m.node, startupTimer)
+
+      startupTimer.elapsed = 500
+      'bs:disable-next-line
+      markCsaiAdBreakStartDuringStartup()
+
+      ' A play during the pre-roll (e.g. after an ad pause) restarts the measurement
+      'bs:disable-next-line
+      startVideoStartUpTimer()
+      restartedTimer = fakeTimespan(0)
+      'bs:disable-next-line
+      m.node.videoStartupTimer = restartedTimer
+
+      restartedTimer.elapsed = 10000
+      'bs:disable-next-line
+      markCsaiAdBreakEndDuringStartup()
+      restartedTimer.elapsed = 11200
+      'bs:disable-next-line
+      stopVideoStartUpTimer()
+
+      samples = getSentStateSamples(core)
+      m.assertEqual(samples.Count(), 1)
+      m.assertEqual(samples[0].videoStartupTime, 1200)
     end function
 
     @it("does not treat a post-roll as part of startup, although finished re-arms the measurement")
