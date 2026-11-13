@@ -941,23 +941,24 @@ end sub
 sub onAdError()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
 
-  ' RAF's Error tracking context; not device-verified, same keys THEO reads
+  ' RAF's Error tracking context, same keys THEO reads. Device-verified: errcode is a string ("405").
   rafError = m.player.adError?.data
   errorCode = invalid
   errorMessage = invalid
   if rafError <> invalid
     errorCode = toIntegerErrorCode(rafError.errcode)
-    errorMessage = rafError.errmsg
+    errorMessage = nonEmptyOrInvalid(rafError.errmsg)
   end if
 
   m.collectorCore.callFunc("csaiOnAdError", { errorCode: errorCode, errorMessage: errorMessage })
 end sub
 
+' "" or a non-numeric code (e.g. "VAST-303") means no code, not 0
 function toIntegerErrorCode(value) as dynamic
-  if value = invalid then return invalid
-  if GetInterface(value, "ifString") <> invalid then return CInt(Val(value))
-  if GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid then return CInt(value)
-  return invalid
+  if value = invalid or GetInterface(value, "ifToStr") = invalid then return invalid
+  text = value.ToStr()
+  if not CreateObject("roRegex", "^-?\d+$", "").IsMatch(text) then return invalid
+  return CInt(Val(text))
 end function
 
 ' An unload, error, destroy or RAF Close cuts a break short without adBreakFinished. Callers conclude the

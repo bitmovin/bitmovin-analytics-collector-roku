@@ -2612,6 +2612,50 @@ namespace tests
       m.assertEqual(calls[0].arg.errorMessage, "media file not found")
     end function
 
+    @it("reports a LongInteger error code as RAF sent it")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.adError = { type: "adError", data: { errcode: 1009&, errmsg: "media file not found" } }
+
+      'bs:disable-next-line
+      onAdError()
+
+      m.assertEqual(findCoreCalls(core, "csaiOnAdError")[0].arg.errorCode, 1009)
+    end function
+
+    @it("leaves out an empty or non-numeric error code and an empty message instead of sending 0 and an empty string")
+    @params("")
+    @params("VAST-303")
+    function _(rafErrorCode)
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.adError = { type: "adError", data: { errcode: rafErrorCode, errmsg: "" } }
+
+      'bs:disable-next-line
+      onAdError()
+
+      calls = findCoreCalls(core, "csaiOnAdError")
+      m.assertEqual(calls.Count(), 1)
+      m.assertInvalid(calls[0].arg.errorCode)
+      m.assertInvalid(calls[0].arg.errorMessage)
+    end function
+
+    @it("still reports the ad error when RAF sends no error context")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.adError = { type: "adError" }
+
+      'bs:disable-next-line
+      onAdError()
+
+      calls = findCoreCalls(core, "csaiOnAdError")
+      m.assertEqual(calls.Count(), 1)
+      m.assertInvalid(calls[0].arg.errorCode)
+      m.assertInvalid(calls[0].arg.errorMessage)
+    end function
+
     @it("drops ad errors outside a break, such as a scheduled break with no ads")
     function _()
       core = stubCollectorCore(m.node)
