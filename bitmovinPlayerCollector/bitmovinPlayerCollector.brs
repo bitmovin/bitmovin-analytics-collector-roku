@@ -909,6 +909,9 @@ sub enterAdState()
 
   transitionToState(m.AD_STATE)
   m.collectorCore.playerState = m.currentState
+  ' As on any other transition, or destroy() would report the parked state instead of the ad
+  m.priorStateBeforeReady = invalid
+  m.priorDurationBeforeReady = invalid
   m.videoTimeAtAdBreakStart = getCurrentPlayerTimeInMs()
   updateSample({ videoBitrate: invalid })
 
