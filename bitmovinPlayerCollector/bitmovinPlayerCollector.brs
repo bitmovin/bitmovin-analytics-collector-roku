@@ -94,7 +94,6 @@ sub setUpObservers()
   m.player.observeFieldScoped("destroy", "onDestroy")
 
   m.player.observeFieldScoped("adBreakStarted", "onAdBreakStarted")
-  m.player.observeFieldScoped("adStarted", "onAdStarted")
   m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
@@ -119,7 +118,6 @@ sub unobserveFields(isDestroy = false)
     m.player.unobserveFieldScoped("destroy")
 
     m.player.unobserveFieldScoped("adBreakStarted")
-    m.player.unobserveFieldScoped("adStarted")
     m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
@@ -875,7 +873,6 @@ sub resetCsaiAdBreakHelperVariables()
   m.isCsaiAdBreakActive = false
   m.isAwaitingContentAfterAdBreak = false
   m.isCurrentCsaiAdBreakPostroll = false
-  m.hasCsaiAdStartedInBreak = false
   m.videoTimeAtAdBreakStart = invalid
 end sub
 
@@ -884,12 +881,17 @@ sub onAdBreakStarted()
   if adBreak = invalid or adBreak.type <> m.adBreakTypes.RAF then return
   if m.isCsaiAdBreakActive then return
 
-  ' Back-to-back breaks share one ad state
-  if not m.isAwaitingContentAfterAdBreak then enterAdState()
+  ' One ad state sample per break, as on web and Android. Back-to-back breaks stay in the ad state,
+  ' so the previous break's sample is concluded here rather than at content playing.
+  if m.isAwaitingContentAfterAdBreak
+    sendAdStateSample()
+    m.playerStateTimer.Mark()
+  else
+    enterAdState()
+  end if
   m.isAwaitingContentAfterAdBreak = false
 
   m.isCsaiAdBreakActive = true
-  m.hasCsaiAdStartedInBreak = false
   ' scheduleTime follows THEO's timeOffset convention: 0 pre-roll, -1 post-roll, else mid-roll
   m.isCurrentCsaiAdBreakPostroll = adBreak.scheduleTime = -1
   markCsaiAdBreakStartDuringStartup()
@@ -944,17 +946,6 @@ sub closeCsaiAdBreakForTeardown()
   ' Otherwise the next source's first state change sends the time since the teardown as ad time
   transitionToState(m.playerStates.READY)
   m.collectorCore.playerState = m.currentState
-end sub
-
-sub onAdStarted()
-  if not m.isCsaiAdBreakActive then return
-
-  ' One ad state sample per ad of a pod
-  if m.hasCsaiAdStartedInBreak
-    sendAdStateSample()
-    m.playerStateTimer.Mark()
-  end if
-  m.hasCsaiAdStartedInBreak = true
 end sub
 
 sub onAdBreakFinished()

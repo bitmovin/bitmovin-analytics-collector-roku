@@ -1856,23 +1856,61 @@ namespace tests
       m.assertEqual(m.node.currentState, "ad")
     end function
 
-    @it("sends one ad state sample per ad of a pod, pinned to the interrupted content position")
+    @it("sends one ad state sample per break, pinned to the interrupted content position")
     function _()
       core = stubCollectorCore(m.node)
-      openCsaiBreak(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
 
       'bs:disable-next-line
-      onAdStarted()
-      m.assertEqual(getSentStateSamples(core).Count(), 0)
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, 15389)
+      m.assertEqual(adSamples[0].videoTimeEnd, 15389)
+      m.assertNotInvalid(adSamples[0].played)
+    end function
+
+    @it("sends a separate ad state sample for each of two back-to-back breaks")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
 
       'bs:disable-next-line
-      onAdStarted()
-      samples = getSentStateSamples(core)
-      m.assertEqual(samples.Count(), 1)
-      m.assertEqual(samples[0].state, "ad")
-      m.assertEqual(samples[0].videoTimeStart, 15389)
-      m.assertEqual(samples[0].videoTimeEnd, 15389)
-      m.assertNotInvalid(samples[0].played)
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.assertEqual(getSentAdStateSamples(core).Count(), 0)
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      m.assertEqual(getSentAdStateSamples(core).Count(), 1)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 2)
+      for each sample in adSamples
+        m.assertEqual(sample.videoTimeStart, 15389)
+        m.assertEqual(sample.videoTimeEnd, 15389)
+      end for
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "playing")
     end function
 
     @it("keeps the ad state through content's resume buffering and concludes it when content plays")
@@ -2137,7 +2175,6 @@ sub openCsaiBreak(node, scheduleTime = 15, videoTimeAtAdBreakStart = 15389)
   node.isCsaiAdBreakActive = true
   node.isAwaitingContentAfterAdBreak = false
   node.isCurrentCsaiAdBreakPostroll = scheduleTime = -1
-  node.hasCsaiAdStartedInBreak = false
   node.videoTimeAtAdBreakStart = videoTimeAtAdBreakStart
 end sub
 
@@ -2147,6 +2184,15 @@ sub giveStartupMeasurement(node, startupTimer, didVideoPlay = false)
   node.videoStartUpTime = -1
   node.didVideoPlay = didVideoPlay
 end sub
+
+'The ad state samples the collector sent.
+function getSentAdStateSamples(core)
+  adSamples = []
+  for each sample in getSentStateSamples(core)
+    if sample.state = "ad" then adSamples.Push(sample)
+  end for
+  return adSamples
+end function
 
 'The samples the collector sent, i.e. the updateSample calls that carry a state.
 function getSentStateSamples(core)
