@@ -74,6 +74,7 @@ sub destroy(param = invalid)
     decorateSampleWithPlaybackData(sampleData)
     updateSample(sampleData)
     closeCsaiAdBreakForTeardown()
+    clearVideoStartTimeoutTimer()
     m.collectorCore.callFunc("internalDestroy", invalid)
   end if
 end sub

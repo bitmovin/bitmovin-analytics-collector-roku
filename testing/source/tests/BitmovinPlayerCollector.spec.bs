@@ -2145,6 +2145,30 @@ namespace tests
       m.assertEqual(m.node.collectorCore.playerState, "ready")
     end function
 
+    @it("stops the startup timeout when destroyed during a pre-roll")
+    function _()
+      stubCollectorCore(m.node)
+      givePrerollStartup(m.node, m.mockPlayer, fakeTimespan(0))
+      'bs:disable-next-line
+      m.node.didAttemptPlay = false
+
+      'bs:disable-next-line
+      onPlay()
+      'bs:disable-next-line
+      onAdBreakStarted()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoStartTimeoutTimer.control, "start")
+
+      'bs:disable-next-line
+      destroy()
+
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoStartTimeoutTimer.control, "stop")
+    end function
+
     @it("lets the next source's ready through after an unload cut a break short")
     function _()
       core = stubCollectorCore(m.node)
