@@ -1792,7 +1792,7 @@ namespace tests
       m.assertEqual(m.node.currentState, "ad")
       m.assertEqual(m.node.collectorCore.playerState, "ad")
       'bs:disable-next-line
-      m.assertEqual(m.node.videoTimeAtAdBreakStart, 15389)
+      m.assertEqual(m.node.videoTimeAtAdBreakStart, MIDROLL_POSITION_MS)
     end function
 
     @it("reports the ad state, not a parked pre-ready state, when destroyed during a break")
@@ -1873,8 +1873,8 @@ namespace tests
 
       adSamples = getSentAdStateSamples(core)
       m.assertEqual(adSamples.Count(), 1)
-      m.assertEqual(adSamples[0].videoTimeStart, 15389)
-      m.assertEqual(adSamples[0].videoTimeEnd, 15389)
+      m.assertEqual(adSamples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(adSamples[0].videoTimeEnd, MIDROLL_POSITION_MS)
       m.assertNotInvalid(adSamples[0].played)
     end function
 
@@ -1906,8 +1906,8 @@ namespace tests
       adSamples = getSentAdStateSamples(core)
       m.assertEqual(adSamples.Count(), 2)
       for each sample in adSamples
-        m.assertEqual(sample.videoTimeStart, 15389)
-        m.assertEqual(sample.videoTimeEnd, 15389)
+        m.assertEqual(sample.videoTimeStart, MIDROLL_POSITION_MS)
+        m.assertEqual(sample.videoTimeEnd, MIDROLL_POSITION_MS)
       end for
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "playing")
@@ -1940,8 +1940,8 @@ namespace tests
 
       adSamples = getSentAdStateSamples(core)
       m.assertEqual(adSamples.Count(), 1)
-      m.assertEqual(adSamples[0].videoTimeStart, 15389)
-      m.assertEqual(adSamples[0].videoTimeEnd, 15389)
+      m.assertEqual(adSamples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(adSamples[0].videoTimeEnd, MIDROLL_POSITION_MS)
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "playing")
       m.assertEqual(m.node.collectorCore.playerState, "playing")
@@ -2136,7 +2136,7 @@ namespace tests
       samples = getSentStateSamples(core)
       m.assertEqual(samples.Count(), 1)
       m.assertEqual(samples[0].state, "ad")
-      m.assertEqual(samples[0].videoTimeStart, 15389)
+      m.assertEqual(samples[0].videoTimeStart, MIDROLL_POSITION_MS)
       m.assertNotInvalid(samples[0].played)
       'bs:disable-next-line
       m.assertFalse(m.node.isCsaiAdBreakActive)
@@ -2242,8 +2242,8 @@ namespace tests
       finalSample = getSentStateSamples(core)[0]
       m.assertEqual(finalSample.state, "ad")
       m.assertNotInvalid(finalSample.played)
-      m.assertEqual(finalSample.videoTimeStart, 15389)
-      m.assertEqual(finalSample.videoTimeEnd, 15389)
+      m.assertEqual(finalSample.videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(finalSample.videoTimeEnd, MIDROLL_POSITION_MS)
       m.assertTrue(core.calledFunctions.internalDestroy = true)
     end function
 
@@ -2254,12 +2254,15 @@ end namespace
 ' CSAI helpers
 '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
+' The content position a mid-roll interrupts, as the ad state samples report it
+const MIDROLL_POSITION_MS = 15389
+
 function rafAdBreakEvent(scheduleTime)
   return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", scheduleTime: scheduleTime, ads: [] } }
 end function
 
 'Put the collector inside an open CSAI break, in the ad state.
-sub openCsaiBreak(node, videoTimeAtAdBreakStart = 15389)
+sub openCsaiBreak(node, videoTimeAtAdBreakStart = MIDROLL_POSITION_MS)
   node.currentState = "ad"
   node.playerStateTimer = CreateObject("roTimespan")
   node.isCsaiAdBreakActive = true
@@ -2325,7 +2328,7 @@ end sub
 
 function playerCallFuncAtMidroll()
   return function(functionName as string, arg = invalid)
-    if functionName = "getCurrentTime" then return 15.389
+    if functionName = "getCurrentTime" then return MIDROLL_POSITION_MS / 1000
     return invalid
   end function
 end function
