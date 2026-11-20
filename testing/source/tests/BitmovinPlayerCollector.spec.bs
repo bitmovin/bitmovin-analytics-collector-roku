@@ -2072,6 +2072,36 @@ namespace tests
       m.assertEqual(startupSamples[0].videoStartupTime, 900)
     end function
 
+    @it("opens no startup mark for a post-roll after the content already started")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      givePrerollStartup(m.node, m.mockPlayer, startupTimer)
+
+      startupTimer.elapsed = 1197
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      m.mockPlayer.currentTimeForTest = 211.5
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent(-1)
+      startupTimer.elapsed = 620200
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      m.assertEqual(m.node.startupTimerAtAdBreakBegin, -1)
+
+      startupTimer.elapsed = 650200
+      'bs:disable-next-line
+      onAdBreakFinished()
+      'bs:disable-next-line
+      m.assertEqual(m.node.adBreakTimeDuringStartup, 0)
+      m.assertEqual(getSentSamplesInState(core, "startup").Count(), 1)
+    end function
+
     @it("holds off the startup timeout while a pre-roll break is open")
     function _()
       core = stubCollectorCore(m.node)
