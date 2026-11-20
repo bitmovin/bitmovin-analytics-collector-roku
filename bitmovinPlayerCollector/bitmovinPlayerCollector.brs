@@ -490,7 +490,7 @@ sub sendErrorSample(transformedErrorSample, duration)
     unobserveFields()
     m.collectorCore.callFunc("onError", transformedErrorSample)
     m.collectorCore.callFunc("adBreakEnd")
-    ' The unload before every SDK error has normally closed the break already
+    ' An SDK error without an unload first leaves the CSAI break open
     closeCsaiAdBreakForTeardown()
   end if
 
