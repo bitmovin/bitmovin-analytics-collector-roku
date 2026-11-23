@@ -2119,6 +2119,37 @@ namespace tests
       m.node.videoStartTimeoutTimer.control = "stop"
     end function
 
+    @it("restarts a running startup timeout at the end of a break, and leaves a stopped one stopped")
+    @params("start", 1)
+    @params("stop", 0)
+    function _(controlBeforeBreakEnd, expectedWrites)
+      stubCollectorCore(m.node)
+      'bs:disable-next-line
+      originalTimer = m.node.videoStartTimeoutTimer
+      ' Unlike the Timer's own field, this one also notifies when "start" is written over "start"
+      timer = CreateObject("roSGNode", "Node")
+      timer.addField("control", "string", true)
+      timer.control = controlBeforeBreakEnd
+      'bs:disable-next-line
+      m.node.videoStartTimeoutTimer = timer
+      openCsaiBreak(m.node, 0)
+
+      port = CreateObject("roMessagePort")
+      timer.observeFieldScoped("control", port)
+      'bs:disable-next-line
+      onAdBreakFinished()
+
+      writes = 0
+      while port.GetMessage() <> invalid
+        writes++
+      end while
+      timer.unobserveFieldScoped("control")
+      'bs:disable-next-line
+      m.node.videoStartTimeoutTimer = originalTimer
+
+      m.assertEqual(writes, expectedWrites)
+    end function
+
     '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
     @describe("CSAI ad tracking - teardown")
     '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
