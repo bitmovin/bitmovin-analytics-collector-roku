@@ -29,3 +29,13 @@ function getBitmovinAdBreakTypes()
     IMA_DAI: "imaDaiAdBreak"
   }
 end function
+
+' Where the collector is in a CSAI break. AWAITING_CONTENT is the time between adBreakFinished and
+' content playing, which still counts as ad state.
+function getCsaiAdPhases()
+  return {
+    NONE: "none",
+    IN_BREAK: "inBreak",
+    AWAITING_CONTENT: "awaitingContent"
+  }
+end function

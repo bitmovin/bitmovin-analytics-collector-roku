@@ -9,6 +9,7 @@ sub init()
   m.deviceInfo = CreateObject("roDeviceInfo")
   m.AD_STATE = getAdStateName()
   m.adBreakTypes = getBitmovinAdBreakTypes()
+  m.csaiAdPhases = getCsaiAdPhases()
   m.adBreakTimeDuringStartup = 0
   m.startupTimerAtAdBreakBegin = -1
   resetCsaiAdBreakHelperVariables()
@@ -157,11 +158,11 @@ end sub
 
 sub onPlayerStateChanged()
   ' During a CSAI break the SDK reports the ad's own playback here
-  if m.isCsaiAdBreakActive then return
-  if m.isAwaitingContentAfterAdBreak
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then return
+  if m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
     ' As in THEO, content's resume (stalling → playing) still counts as ad state
     if m.player.playerState = m.playerStates.STALLING then return
-    m.isAwaitingContentAfterAdBreak = false
+    m.csaiAdPhase = m.csaiAdPhases.NONE
   end if
 
   transitionToState(m.player.playerState)
@@ -871,8 +872,7 @@ end function
 ' same fields and are left to the public SSAI API.
 
 sub resetCsaiAdBreakHelperVariables()
-  m.isCsaiAdBreakActive = false
-  m.isAwaitingContentAfterAdBreak = false
+  m.csaiAdPhase = m.csaiAdPhases.NONE
   m.isCurrentCsaiAdBreakPostroll = false
   m.videoTimeAtAdBreakStart = invalid
 end sub
@@ -880,19 +880,18 @@ end sub
 sub onAdBreakStarted()
   adBreak = m.player.adBreakStarted?.adBreak
   if adBreak = invalid or adBreak.type <> m.adBreakTypes.RAF then return
-  if m.isCsaiAdBreakActive then return
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then return
 
   ' One ad state sample per break, as on web and Android. Back-to-back breaks stay in the ad state,
   ' so the previous break's sample is concluded here rather than at content playing.
-  if m.isAwaitingContentAfterAdBreak
+  if m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
     sendAdStateSample()
     m.playerStateTimer.Mark()
   else
     enterAdState()
   end if
-  m.isAwaitingContentAfterAdBreak = false
 
-  m.isCsaiAdBreakActive = true
+  m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
   ' scheduleTime follows THEO's timeOffset convention: 0 pre-roll, -1 post-roll, else mid-roll
   m.isCurrentCsaiAdBreakPostroll = adBreak.scheduleTime = -1
   markCsaiAdBreakStartDuringStartup()
@@ -950,15 +949,15 @@ sub closeCsaiAdBreakForTeardown()
 end sub
 
 sub onAdBreakFinished()
-  if not m.isCsaiAdBreakActive then return
-  m.isCsaiAdBreakActive = false
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+  m.csaiAdPhase = m.csaiAdPhases.NONE
   markCsaiAdBreakEndDuringStartup()
   restartVideoStartTimeoutIfRunning()
 
   if m.isCurrentCsaiAdBreakPostroll
     finishAdStateAfterPostroll()
   else
-    m.isAwaitingContentAfterAdBreak = true
+    m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
   end if
 end sub
 

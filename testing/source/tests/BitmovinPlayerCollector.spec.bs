@@ -1767,7 +1767,7 @@ namespace tests
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "playing")
       'bs:disable-next-line
-      m.assertFalse(m.node.isCsaiAdBreakActive)
+      m.assertEqual(m.node.csaiAdPhase, "none")
     end function
 
     '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -1808,9 +1808,7 @@ namespace tests
       'bs:disable-next-line
       m.node.priorDurationBeforeReady = 5000
       'bs:disable-next-line
-      m.node.isCsaiAdBreakActive = false
-      'bs:disable-next-line
-      m.node.isAwaitingContentAfterAdBreak = false
+      m.node.csaiAdPhase = "none"
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
       m.mockPlayer.adBreakStarted = rafAdBreakEvent(0)
 
@@ -1973,7 +1971,7 @@ namespace tests
       ' Heartbeats only fire while collectorCore.playerState is "playing"
       m.assertEqual(m.node.collectorCore.playerState, "finished")
       'bs:disable-next-line
-      m.assertFalse(m.node.isAwaitingContentAfterAdBreak)
+      m.assertEqual(m.node.csaiAdPhase, "none")
     end function
 
     '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -2139,7 +2137,7 @@ namespace tests
       m.assertEqual(samples[0].videoTimeStart, MIDROLL_POSITION_MS)
       m.assertNotInvalid(samples[0].played)
       'bs:disable-next-line
-      m.assertFalse(m.node.isCsaiAdBreakActive)
+      m.assertEqual(m.node.csaiAdPhase, "none")
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "ready")
       m.assertEqual(m.node.collectorCore.playerState, "ready")
@@ -2214,7 +2212,7 @@ namespace tests
       onError()
 
       'bs:disable-next-line
-      m.assertFalse(m.node.isCsaiAdBreakActive)
+      m.assertEqual(m.node.csaiAdPhase, "none")
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "ready")
       m.assertEqual(m.node.collectorCore.playerState, "ready")
@@ -2265,8 +2263,7 @@ end function
 sub openCsaiBreak(node, videoTimeAtAdBreakStart = MIDROLL_POSITION_MS)
   node.currentState = "ad"
   node.playerStateTimer = CreateObject("roTimespan")
-  node.isCsaiAdBreakActive = true
-  node.isAwaitingContentAfterAdBreak = false
+  node.csaiAdPhase = "inBreak"
   node.isCurrentCsaiAdBreakPostroll = false
   node.videoTimeAtAdBreakStart = videoTimeAtAdBreakStart
 end sub
