@@ -165,7 +165,11 @@ sub onPlayerStateChanged()
     m.csaiAdPhase = m.csaiAdPhases.NONE
   end if
 
-  transitionToState(m.player.playerState)
+  changeState(m.player.playerState)
+end sub
+
+sub changeState(nextState)
+  transitionToState(nextState)
   m.collectorCore.playerState = m.currentState
 
   setVideoTimeEnd()
@@ -214,6 +218,10 @@ sub handleCurrentState()
     if playerConfig.autoplay = false
       stopVideoStartUpTimer()
     end if
+  else if m.currentState = m.AD_STATE
+    ' Ad state samples are pinned to the content position the break interrupted
+    m.videoTimeAtAdBreakStart = getCurrentPlayerTimeInMs()
+    updateSample({ videoBitrate: invalid })
   end if
 end sub
 
@@ -247,7 +255,7 @@ end sub
 
 sub onPaused(state)
   ' If we did not change from the pause state to playing that means a seek is happening
-  if m.currentState <> m.playerStates.PLAYING then return
+  if m.currentState <> m.playerStates.PLAYING and m.currentState <> m.AD_STATE then return
 
   paused = m.playerStateTimer.TotalMilliseconds()
   eventData = {
@@ -888,37 +896,13 @@ sub onAdBreakStarted()
     sendAdStateSample()
     m.playerStateTimer.Mark()
   else
-    enterAdState()
+    changeState(m.AD_STATE)
   end if
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
   ' scheduleTime follows THEO's timeOffset convention: 0 pre-roll, -1 post-roll, else mid-roll
   m.isCurrentCsaiAdBreakPostroll = adBreak.scheduleTime = -1
   markCsaiAdBreakStartDuringStartup()
-end sub
-
-' Ad state samples are pinned to the content position the break interrupted
-sub enterAdState()
-  setVideoTimeEnd()
-  if m.currentState = m.playerStates.PLAYING
-    onPlayed(m.currentState)
-  else if m.currentState = m.playerStates.PAUSED
-    paused = m.playerStateTimer.TotalMilliseconds()
-    sendAnalyticsRequestAndClearValues({ paused: paused }, paused, m.currentState)
-  else if m.currentState = m.playerStates.STALLING
-    onBufferingEnd()
-  end if
-
-  transitionToState(m.AD_STATE)
-  m.collectorCore.playerState = m.currentState
-  ' As on any other transition, or destroy() would report the parked state instead of the ad
-  m.priorStateBeforeReady = invalid
-  m.priorDurationBeforeReady = invalid
-  m.videoTimeAtAdBreakStart = getCurrentPlayerTimeInMs()
-  updateSample({ videoBitrate: invalid })
-
-  m.playerStateTimer.Mark()
-  setVideoTimeStart()
 end sub
 
 sub sendAdStateSample()
