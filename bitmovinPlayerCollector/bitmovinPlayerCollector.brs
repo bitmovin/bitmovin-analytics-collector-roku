@@ -890,14 +890,9 @@ sub onAdBreakStarted()
   if adBreak = invalid or adBreak.type <> m.adBreakTypes.RAF then return
   if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then return
 
-  ' One ad state sample per break, as on web and Android. Back-to-back breaks stay in the ad state,
-  ' so the previous break's sample is concluded here rather than at content playing.
-  if m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
-    sendAdStateSample()
-    m.playerStateTimer.Mark()
-  else
-    changeState(m.AD_STATE)
-  end if
+  ' One ad state sample per break, as on web and Android. For back-to-back breaks this is ad → ad,
+  ' which concludes the previous break's sample in handlePreviousState().
+  changeState(m.AD_STATE)
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
   ' scheduleTime follows THEO's timeOffset convention: 0 pre-roll, -1 post-roll, else mid-roll

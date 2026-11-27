@@ -1898,11 +1898,15 @@ namespace tests
     function _()
       core = stubCollectorCore(m.node)
       givePlayingSession(m.node)
+      ' += rather than =, so a missing Mark() adds the first break's time to the second sample
+      clock = fakeTimespan(0)
+      m.node.playerStateTimer = clock
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
       m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
 
       'bs:disable-next-line
       onAdBreakStarted()
+      clock.elapsed += 10000
       'bs:disable-next-line
       onAdBreakFinished()
       m.assertEqual(getSentAdStateSamples(core).Count(), 0)
@@ -1912,6 +1916,7 @@ namespace tests
       m.assertEqual(getSentAdStateSamples(core).Count(), 1)
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "ad")
+      clock.elapsed += 20000
 
       'bs:disable-next-line
       onAdBreakFinished()
@@ -1925,6 +1930,8 @@ namespace tests
         m.assertEqual(sample.videoTimeStart, MIDROLL_POSITION_MS)
         m.assertEqual(sample.videoTimeEnd, MIDROLL_POSITION_MS)
       end for
+      m.assertEqual(adSamples[0].played, 10000)
+      m.assertEqual(adSamples[1].played, 20000)
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "playing")
     end function
