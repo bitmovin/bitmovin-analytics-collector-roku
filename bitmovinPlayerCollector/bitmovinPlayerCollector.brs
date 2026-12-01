@@ -894,6 +894,7 @@ end function
 sub resetCsaiAdBreakHelperVariables()
   m.csaiAdPhase = m.csaiAdPhases.NONE
   m.videoTimeAtAdBreakStart = invalid
+  m.csaiAdTagUrl = invalid
 end sub
 
 sub onAdBreakStarted()
@@ -906,6 +907,9 @@ sub onAdBreakStarted()
   changeState(m.AD_STATE)
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
+  ' The configured tag, as on web. RAF's own ad server URL is a local file for a sideloaded ad
+  ' manifest and the last URL for a VAST wrapper. Older SDKs do not publish the tag.
+  m.csaiAdTagUrl = nonEmptyOrInvalid(adBreak.tag?.url)
   markCsaiAdBreakStartDuringStartup()
 
   m.collectorCore.callFunc("csaiOnAdBreakBegin", { adPosition: mapScheduleTimeToCsaiAdPosition(adBreak.scheduleTime) })
@@ -966,7 +970,7 @@ function toCsaiAd(adEvent) as dynamic
     duration: rafAd.duration,
     creativeId: nonEmptyOrInvalid(rafAd.creativeid),
     clickThrough: nonEmptyOrInvalid(rafAd.clickthrough),
-    resourceUri: nonEmptyOrInvalid(rafContext.adserver),
+    resourceUri: m.csaiAdTagUrl,
     type: "linear",
     ' THEO's customData is this same RAF ad
     customData: rafAd,

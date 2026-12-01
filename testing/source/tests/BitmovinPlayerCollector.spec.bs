@@ -1805,10 +1805,70 @@ namespace tests
       m.assertEqual(ad.duration, 10)
       m.assertEqual(ad.creativeId, "57859154776")
       m.assertEqual(ad.clickThrough, "https://click.example/ad")
-      m.assertEqual(ad.resourceUri, "https://ads.example/vast")
       m.assertEqual(ad.type, "linear")
       m.assertEqual(ad.mimeType, "video/mp4")
       m.assertEqual(ad.customData.adtitle, "External - Pod Midroll 1")
+    end function
+
+    @it("reports the ad tag configured for the break as the ad tag URL, not RAF's ad server")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+      ' RAF's value when the SDK sideloads the ad manifest
+      startedEvent = rafAdStartedEvent()
+      startedEvent.ad.data.adserver = "tmp:/bitmovinAdManifests/5c1e0f7a.xml"
+      m.mockPlayer.adStarted = startedEvent
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdStarted()
+      'bs:disable-next-line
+      onAdStarted()
+
+      calls = findCoreCalls(core, "csaiOnAdBegin")
+      m.assertEqual(calls.Count(), 2)
+      m.assertEqual(calls[0].arg.resourceUri, "https://ads.example/vast")
+      m.assertEqual(calls[1].arg.resourceUri, "https://ads.example/vast")
+    end function
+
+    @it("leaves the ad tag URL empty with an SDK that does not publish the break's tag")
+    @params(invalid)
+    @params("")
+    function _(tagUrl)
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      event = rafAdBreakEvent()
+      if tagUrl = invalid
+        event.adBreak.Delete("tag")
+      else
+        event.adBreak.tag.url = tagUrl
+      end if
+      m.mockPlayer.adBreakStarted = event
+      m.mockPlayer.adStarted = rafAdStartedEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdStarted()
+
+      m.assertInvalid(findCoreCalls(core, "csaiOnAdBegin")[0].arg.resourceUri)
+    end function
+
+    @it("does not carry a break's ad tag over to the next source")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      closeCsaiAdBreakForTeardown()
+
+      'bs:disable-next-line
+      m.assertInvalid(m.node.csaiAdTagUrl)
     end function
 
     @it("turns RAF's empty strings for missing VAST elements into absent values")
@@ -2498,7 +2558,7 @@ end namespace
 const MIDROLL_POSITION_MS = 15389
 
 function rafAdBreakEvent(scheduleTime = 15)
-  return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", scheduleTime: scheduleTime, ads: [] } }
+  return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", scheduleTime: scheduleTime, tag: { url: "https://ads.example/vast", type: "vast" }, ads: [] } }
 end function
 
 'The adStarted payload as captured on device (2026-11-06): the SDK's own ad.id is empty and RAF's
