@@ -318,6 +318,46 @@ namespace tests
       m.assertInvalid(result)
     end function
 
+    @describe("csaiOnAdClose")
+
+    @it("returns invalid if no ad is playing")
+    @params(false)
+    @params(true)
+    function _(isInBreak)
+      if isInBreak then m.enterFakeAdBreak("pre")
+      'bs:disable-next-line
+      result = csaiOnAdClose()
+
+      m.assertInvalid(result)
+    end function
+
+    @it("submitted sample has closed=1 and any accumulated quartile flags, but not skipped or completed")
+    function _()
+      m.enterFakeCsaiAd("pre")
+      'bs:disable-next-line
+      csaiOnAdFirstQuartile()
+      'bs:disable-next-line
+      sample = csaiOnAdClose()
+
+      m.assertEqual(sample.started, 1)
+      m.assertEqual(sample.quartile1, 1)
+      m.assertEqual(sample.closed, 1)
+      m.assertInvalid(sample.skipped)
+      m.assertInvalid(sample.completed)
+      m.assertTrue(sample.timeSinceAdStartedInMs >= 0)
+    end function
+
+    @it("subsequent adClose returns invalid - state transitioned away from ACTIVE")
+    function _()
+      m.enterFakeCsaiAd("pre")
+      'bs:disable-next-line
+      csaiOnAdClose()
+      'bs:disable-next-line
+      result = csaiOnAdClose()
+
+      m.assertInvalid(result)
+    end function
+
     @describe("csaiOnAdError")
 
     @it("returns invalid if state is IDLE")

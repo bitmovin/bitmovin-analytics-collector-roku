@@ -1923,10 +1923,11 @@ namespace tests
       m.assertEqual(core.callOrder[0], expectedCall)
     end function
 
-    @it("forwards ad completion and skip")
+    @it("forwards ad completion and a RAF skip")
     function _()
       core = stubCollectorCore(m.node)
       openCsaiBreak(m.node)
+      m.mockPlayer.adSkipped = rafAdSkippedEvent("Skip")
 
       'bs:disable-next-line
       onAdFinished()
@@ -1936,6 +1937,40 @@ namespace tests
       m.assertEqual(core.callOrder.Count(), 2)
       m.assertEqual(core.callOrder[0], "csaiOnAdEnd")
       m.assertEqual(core.callOrder[1], "csaiOnAdSkip")
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "inBreak")
+    end function
+
+    @it("closes the ad and the whole break on a RAF Close (Back), since no adBreakFinished follows")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.adSkipped = rafAdSkippedEvent("Close")
+
+      'bs:disable-next-line
+      onAdSkipped()
+
+      m.assertEqual(findCoreCalls(core, "csaiOnAdSkip").Count(), 0)
+      order = core.callOrder
+      closeIndex = -1
+      breakEndIndex = -1
+      for i = 0 to order.Count() - 1
+        if order[i] = "csaiOnAdClose" then closeIndex = i
+        if order[i] = "csaiOnAdBreakEnd" then breakEndIndex = i
+      end for
+      m.assertTrue(closeIndex >= 0)
+      m.assertTrue(breakEndIndex > closeIndex)
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertNotInvalid(adSamples[0].played)
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "none")
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ready")
+      ' No heartbeats while nothing plays after the Close
+      m.assertEqual(m.node.collectorCore.playerState, "ready")
     end function
 
     @it("ignores ad events outside a CSAI break")
@@ -2341,10 +2376,13 @@ namespace tests
     end function
 
     @it("restarts a running startup timeout at the end of a break, and leaves a stopped one stopped")
-    @params("start", 1)
-    @params("stop", 0)
-    function _(controlBeforeBreakEnd, expectedWrites)
+    @params("adBreakFinished", "start", 1)
+    @params("adBreakFinished", "stop", 0)
+    @params("Close", "start", 1)
+    @params("Close", "stop", 0)
+    function _(breakEnd, controlBeforeBreakEnd, expectedWrites)
       stubCollectorCore(m.node)
+      m.mockPlayer.adSkipped = rafAdSkippedEvent("Close")
       'bs:disable-next-line
       originalTimer = m.node.videoStartTimeoutTimer
       ' Unlike the Timer's own field, this one also notifies when "start" is written over "start"
@@ -2357,8 +2395,13 @@ namespace tests
 
       port = CreateObject("roMessagePort")
       timer.observeFieldScoped("control", port)
-      'bs:disable-next-line
-      onAdBreakFinished()
+      if breakEnd = "Close"
+        'bs:disable-next-line
+        onAdSkipped()
+      else
+        'bs:disable-next-line
+        onAdBreakFinished()
+      end if
 
       writes = 0
       while port.GetMessage() <> invalid
@@ -2388,6 +2431,7 @@ namespace tests
       m.assertEqual(samples[0].state, "ad")
       m.assertEqual(samples[0].videoTimeStart, MIDROLL_POSITION_MS)
       m.assertNotInvalid(samples[0].played)
+      m.assertEqual(findCoreCalls(core, "csaiOnAdClose").Count(), 1)
       m.assertEqual(findCoreCalls(core, "csaiOnAdBreakEnd").Count(), 1)
       'bs:disable-next-line
       m.assertEqual(m.node.csaiAdPhase, "none")
@@ -2502,30 +2546,29 @@ namespace tests
       m.assertEqual(m.node.csaiAdPhase, "none")
     end function
 
-    @it("reports a player error during a CSAI ad as an ad error before closing the break, as in THEO")
+    @it("closes the ad at the unload the SDK sends before a player error, then sends the error sample")
     function _()
       core = stubCollectorCore(m.node)
       openCsaiBreak(m.node)
-      'bs:disable-next-line
-      m.node.pendingErrorSession = invalid
       m.mockPlayer.error = { code: 1000, message: "some error" }
 
+      ' The SDK's order: sourceUnloaded, then the error field
+      'bs:disable-next-line
+      onSourceUnloaded()
       'bs:disable-next-line
       onError()
 
-      adErrorIndex = -1
-      breakEndIndex = -1
-      for i = 0 to core.calls.Count() - 1
-        entry = core.calls[i]
-        if entry.name = "csaiOnAdError"
-          adErrorIndex = i
-          m.assertEqual(entry.arg.errorCode, 1000)
-          m.assertEqual(entry.arg.errorMessage, "some error")
-        end if
-        if entry.name = "csaiOnAdBreakEnd" then breakEndIndex = i
+      order = core.callOrder
+      closeIndex = -1
+      onErrorIndex = -1
+      for i = 0 to order.Count() - 1
+        if order[i] = "csaiOnAdClose" then closeIndex = i
+        if order[i] = "onError" then onErrorIndex = i
       end for
-      m.assertTrue(adErrorIndex >= 0)
-      m.assertTrue(breakEndIndex > adErrorIndex)
+      m.assertTrue(closeIndex >= 0)
+      m.assertTrue(onErrorIndex > closeIndex)
+      m.assertEqual(findCoreCalls(core, "csaiOnAdClose").Count(), 1)
+      m.assertEqual(findCoreCalls(core, "csaiOnAdError").Count(), 0)
     end function
 
     @it("reports an open ad state as played ad time, pinned to the break position, on destroy")
@@ -2543,6 +2586,7 @@ namespace tests
       m.assertNotInvalid(finalSample.played)
       m.assertEqual(finalSample.videoTimeStart, MIDROLL_POSITION_MS)
       m.assertEqual(finalSample.videoTimeEnd, MIDROLL_POSITION_MS)
+      m.assertEqual(findCoreCalls(core, "csaiOnAdClose").Count(), 1)
       m.assertEqual(findCoreCalls(core, "csaiOnAdBreakEnd").Count(), 1)
       m.assertTrue(core.calledFunctions.internalDestroy = true)
     end function
@@ -2556,6 +2600,11 @@ end namespace
 
 ' The content position a mid-roll interrupts, as the ad state samples report it
 const MIDROLL_POSITION_MS = 15389
+
+'adSkipped as the SDK sends it; ad.data.type is RAF's event: "Skip", or "Close" for Back (device-verified)
+function rafAdSkippedEvent(rafType)
+  return { type: "adSkipped", ad: { id: "", type: "rafAd", data: { type: rafType, adindex: 1, adcount: 2 } } }
+end function
 
 function rafAdBreakEvent(scheduleTime = 15)
   return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", scheduleTime: scheduleTime, tag: { url: "https://ads.example/vast", type: "vast" }, ads: [] } }

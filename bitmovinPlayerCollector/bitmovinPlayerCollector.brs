@@ -506,8 +506,6 @@ sub sendErrorSample(transformedErrorSample, duration)
     ' Stop collecting data
     m.observersTornDown = true
     unobserveFields()
-    ' As in THEO; closing the break below would discard the ad's sample
-    m.collectorCore.callFunc("csaiOnAdError", { errorCode: transformedErrorSample.errorCode, errorMessage: transformedErrorSample.errorMessage })
     m.collectorCore.callFunc("onError", transformedErrorSample)
     m.collectorCore.callFunc("adBreakEnd")
     ' An SDK error without an unload first leaves the CSAI break open
@@ -937,10 +935,15 @@ sub applyAdBreakPositionToSample(sample)
   sample.videoTimeEnd = m.videoTimeAtAdBreakStart
 end sub
 
-' An unload, error or destroy cuts a break short without adBreakFinished. Callers conclude the
+' An unload, error, destroy or RAF Close cuts a break short without adBreakFinished. Callers conclude the
 ' ad state sample.
 sub closeCsaiAdBreakForTeardown()
-  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then m.collectorCore.callFunc("csaiOnAdBreakEnd")
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
+    ' The ad on the screen ends here without completing, so it is closed. The SDK unloads before it
+    ' sets a player error, so this is also the ad's sample for an error during an ad.
+    m.collectorCore.callFunc("csaiOnAdClose")
+    m.collectorCore.callFunc("csaiOnAdBreakEnd")
+  end if
   markCsaiAdBreakEndDuringStartup()
   resetCsaiAdBreakHelperVariables()
   if m.currentState <> m.AD_STATE then return
@@ -1009,9 +1012,20 @@ sub onAdFinished()
   m.collectorCore.callFunc("csaiOnAdEnd")
 end sub
 
+' The SDK reports both RAF Skip and RAF Close (Back) as adSkipped
 sub onAdSkipped()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
-  m.collectorCore.callFunc("csaiOnAdSkip")
+
+  if m.player.adSkipped?.ad?.data?.type = "Close"
+    ' The whole pod ends and nothing follows: no adBreakFinished, no content (device-verified)
+    handleIntermediateState(m.currentState)
+    closeCsaiAdBreakForTeardown()
+    ' As at adBreakFinished: the break's time does not count toward the startup budget
+    restartVideoStartTimeoutIfRunning()
+  else
+    ' A skip ends only this ad; the break continues with the next one
+    m.collectorCore.callFunc("csaiOnAdSkip")
+  end if
 end sub
 
 sub onAdBreakFinished()

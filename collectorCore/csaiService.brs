@@ -122,6 +122,16 @@ function csaiOnAdSkip(ad = invalid) as object
   return sentSample
 end function
 
+' The viewer left the ad before it completed (RAF Close, or a teardown during the ad), as SSAI's closed
+function csaiOnAdClose() as object
+  if m.csaiState <> m.CSAI_STATES.ACTIVE then return invalid
+
+  m.activeCsaiAdSample.closed = 1
+  sentSample = sendCsaiAdSample()
+  csaiTransitionFromActive()
+  return sentSample
+end function
+
 function csaiOnAdError(error = invalid) as object
   if m.csaiState = m.CSAI_STATES.IDLE then return invalid
 
