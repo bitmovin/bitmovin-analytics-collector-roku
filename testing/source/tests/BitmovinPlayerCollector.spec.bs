@@ -1770,11 +1770,11 @@ namespace tests
       m.assertEqual(m.node.csaiAdPhase, "none")
     end function
 
-    @it("opens the CSAI break with the SDK's scheduleTime as its timeOffset")
-    @params(0)
-    @params(15)
-    @params(-1)
-    function _(scheduleTime)
+    @it("opens the CSAI break with the ad position mapped from the SDK's scheduleTime")
+    @params(0, "pre")
+    @params(15, "mid")
+    @params(-1, "post")
+    function _(scheduleTime, expectedPosition)
       core = stubCollectorCore(m.node)
       m.mockPlayer.adBreakStarted = rafAdBreakEvent(scheduleTime)
 
@@ -1783,7 +1783,7 @@ namespace tests
 
       calls = findCoreCalls(core, "csaiOnAdBreakBegin")
       m.assertEqual(calls.Count(), 1)
-      m.assertEqual(calls[0].arg.timeOffset, scheduleTime)
+      m.assertEqual(calls[0].arg, { adPosition: expectedPosition })
       'bs:disable-next-line
       m.assertEqual(m.node.csaiAdPhase, "inBreak")
     end function

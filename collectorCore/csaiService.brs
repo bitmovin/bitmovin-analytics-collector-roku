@@ -17,6 +17,7 @@ sub resetCsaiHelpers()
   m.csaiReportedQuartiles = {}
   m.csaiAdPodPosition = 0
 end sub
+' adBreak: { adPosition: "pre" | "mid" | "post" }, mapped by each collector from its player's own value
 sub csaiOnAdBreakBegin(adBreak = invalid)
   if m.csaiState <> m.CSAI_STATES.IDLE then return
 
@@ -56,9 +57,7 @@ sub csaiOnAdBegin(ad = invalid)
     applyCsaiRafMetadata(adSample, ad)
   end if
 
-  adBreakForPosition = m.csaiCurrentAdBreak
-  if ad <> invalid and ad.adBreak <> invalid then adBreakForPosition = ad.adBreak
-  adSample.adPosition = csaiMapTimeOffsetToPosition(adBreakForPosition)
+  adSample.adPosition = getCsaiAdPosition()
 
   m.activeCsaiAdSample = adSample
 end sub
@@ -132,7 +131,7 @@ function csaiOnAdError(error = invalid) as object
       adSample.adStartupTime = m.csaiAdBreakStartTimer.TotalMilliseconds()
       m.csaiAdBreakStartTimer = invalid
     end if
-    adSample.adPosition = csaiMapTimeOffsetToPosition(m.csaiCurrentAdBreak)
+    adSample.adPosition = getCsaiAdPosition()
     m.activeCsaiAdSample = adSample
   end if
 
@@ -209,10 +208,8 @@ sub manipulateSampleForCsai()
   updateSample({ ad: getAdTypes().CSAI })
 end sub
 
-function csaiMapTimeOffsetToPosition(adBreak)
-  if adBreak = invalid or adBreak.timeOffset = invalid then return "mid"
-  timeOffset = adBreak.timeOffset
-  if timeOffset = 0 then return "pre"
-  if timeOffset = -1 then return "post"
-  return "mid"
+function getCsaiAdPosition() as string
+  adPosition = m.csaiCurrentAdBreak?.adPosition
+  if adPosition = invalid then return "mid"
+  return adPosition
 end function

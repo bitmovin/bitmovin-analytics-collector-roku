@@ -16,7 +16,7 @@ namespace tests
     @it("does nothing if state is IDLE - adEnd returns invalid")
     function _()
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(m.fakeAdBreak(0)))
+      csaiOnAdBegin(m.fakeAd())
       'bs:disable-next-line
       result = csaiOnAdEnd(invalid)
 
@@ -25,33 +25,45 @@ namespace tests
 
     @it("sets started=1 on the submitted sample")
     function _()
-      sample = m.runFullAd(0)
+      sample = m.runFullAd("pre")
 
       m.assertEqual(sample.started, 1)
     end function
 
     @it("sets adType to CSAI on the submitted sample")
     function _()
-      sample = m.runFullAd(0)
+      sample = m.runFullAd("pre")
 
       'bs:disable-next-line
       m.assertEqual(sample.adType, getAdTypes().CSAI)
     end function
 
-    @it("sets the correct adPosition based on timeOffset")
-    @params(0, "pre")
-    @params(-1, "post")
-    @params(30, "mid")
-    function _(timeOffset, expectedPosition)
-      sample = m.runFullAd(timeOffset)
+    @it("takes the adPosition the collector gives at the break start")
+    @params("pre")
+    @params("mid")
+    @params("post")
+    function _(adPosition)
+      sample = m.runFullAd(adPosition)
 
-      m.assertEqual(sample.adPosition, expectedPosition)
+      m.assertEqual(sample.adPosition, adPosition)
+    end function
+
+    @it("reports a break without an adPosition as a mid-roll")
+    function _()
+      'bs:disable-next-line
+      csaiOnAdBreakBegin(invalid)
+      'bs:disable-next-line
+      csaiOnAdBegin(m.fakeAd())
+      'bs:disable-next-line
+      sample = csaiOnAdEnd(invalid)
+
+      m.assertEqual(sample.adPosition, "mid")
     end function
 
     @it("populates ad metadata fields from the ad object")
     function _()
-      adBreak = m.fakeAdBreak(0)
-      ad = m.fakeAd(adBreak)
+      adBreak = m.fakeAdBreak("pre")
+      ad = m.fakeAd()
       'bs:disable-next-line
       csaiOnAdBreakBegin(adBreak)
       'bs:disable-next-line
@@ -72,8 +84,8 @@ namespace tests
 
     @it("populates the extended ad fields from ad.customData")
     function _()
-      adBreak = m.fakeAdBreak(0)
-      ad = m.fakeAd(adBreak)
+      adBreak = m.fakeAdBreak("pre")
+      ad = m.fakeAd()
       ' Shape and casing as THEO 11.9 / RAF deliver it on device.
       ad.customData = {
         adtitle: "Probe-AdTitle-Dd44"
@@ -99,8 +111,8 @@ namespace tests
 
     @it("treats empty customData values as absent")
     function _()
-      adBreak = m.fakeAdBreak(0)
-      ad = m.fakeAd(adBreak)
+      adBreak = m.fakeAdBreak("pre")
+      ad = m.fakeAd()
       ' Seen on device for creativeadid (VAST without Creative@AdID); the others are covered in case RAF does the same.
       ad.customData = { adtitle: "", advertiser: "", creativeadid: "", streamformat: "" }
       'bs:disable-next-line
@@ -118,7 +130,7 @@ namespace tests
 
     @it("falls back to the ad id for adTitle when customData has none")
     function _()
-      sample = m.runFullAd(0)
+      sample = m.runFullAd("pre")
 
       m.assertEqual(sample.adTitle, "test-ad-id")
     end function
@@ -128,15 +140,15 @@ namespace tests
       'bs:disable-next-line
       updateSample({ streamFormat: "hls" })
 
-      sample = m.runFullAd(0)
+      sample = m.runFullAd("pre")
 
       m.assertInvalid(sample.streamFormat)
     end function
 
     @it("prefers the ad's MIME type over RAF's format name for streamFormat")
     function _()
-      adBreak = m.fakeAdBreak(0)
-      ad = m.fakeAd(adBreak)
+      adBreak = m.fakeAdBreak("pre")
+      ad = m.fakeAd()
       ad.customData = { streamformat: "mp4" }
       ad.mimeType = "video/mp4"
       'bs:disable-next-line
@@ -151,8 +163,8 @@ namespace tests
 
     @it("sets isLinear to false for a non-linear ad")
     function _()
-      adBreak = m.fakeAdBreak(0)
-      ad = m.fakeAd(adBreak)
+      adBreak = m.fakeAdBreak("pre")
+      ad = m.fakeAd()
       ad.type = "nonlinear"
       'bs:disable-next-line
       csaiOnAdBreakBegin(adBreak)
@@ -166,17 +178,17 @@ namespace tests
 
     @it("adPodPosition increments across ads within the same break")
     function _()
-      adBreak = m.fakeAdBreak(0)
+      adBreak = m.fakeAdBreak("pre")
       'bs:disable-next-line
       csaiOnAdBreakBegin(adBreak)
 
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(adBreak))
+      csaiOnAdBegin(m.fakeAd())
       'bs:disable-next-line
       sample1 = csaiOnAdEnd(invalid)
 
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(adBreak))
+      csaiOnAdBegin(m.fakeAd())
       'bs:disable-next-line
       sample2 = csaiOnAdEnd(invalid)
 
@@ -186,11 +198,11 @@ namespace tests
 
     @it("adIndex increments globally across ad breaks")
     function _()
-      sample1 = m.runFullAd(0)
+      sample1 = m.runFullAd("pre")
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
-      sample2 = m.runFullAd(60)
+      sample2 = m.runFullAd("mid")
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
@@ -204,7 +216,7 @@ namespace tests
     @params("midpoint", "midpoint")
     @params("third", "quartile3")
     function _(quartileName, expectedProp)
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       m.fireQuartile(quartileName)
       'bs:disable-next-line
       sample = csaiOnAdEnd(invalid)
@@ -217,7 +229,7 @@ namespace tests
     @params("midpoint", "midpoint")
     @params("third", "quartile3")
     function _(quartileName, expectedProp)
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       m.fireQuartile(quartileName)
       m.fireQuartile(quartileName)
       'bs:disable-next-line
@@ -252,7 +264,7 @@ namespace tests
 
     @it("submitted sample has completed=1 and timeSinceAdStartedInMs >= 0")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       sample = csaiOnAdEnd(invalid)
 
@@ -262,7 +274,7 @@ namespace tests
 
     @it("subsequent adEnd returns invalid - state transitioned away from ACTIVE")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       csaiOnAdEnd(invalid)
       'bs:disable-next-line
@@ -283,7 +295,7 @@ namespace tests
 
     @it("submitted sample has skipped=1 and any accumulated quartile flags")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       csaiOnAdFirstQuartile()
       'bs:disable-next-line
@@ -297,7 +309,7 @@ namespace tests
 
     @it("subsequent adSkip returns invalid - state transitioned away from ACTIVE")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       csaiOnAdSkip(invalid)
       'bs:disable-next-line
@@ -320,7 +332,7 @@ namespace tests
 
     @it("submitted sample has errorCode, errorMessage and errorSeverity=CRITICAL")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       sample = csaiOnAdError({ errorCode: 100, errorMessage: "ad load failed" })
 
@@ -331,7 +343,7 @@ namespace tests
 
     @it("submitted sample retains started=1 and any accumulated quartile flags")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       csaiOnAdFirstQuartile()
       'bs:disable-next-line
@@ -344,7 +356,7 @@ namespace tests
 
     @it("handles invalid error object gracefully")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       sample = csaiOnAdError(invalid)
 
@@ -354,7 +366,7 @@ namespace tests
 
     @it("transitions away from ACTIVE - subsequent adEnd returns invalid")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
       'bs:disable-next-line
       csaiOnAdError({ errorCode: 100, errorMessage: "test error" })
       'bs:disable-next-line
@@ -367,7 +379,7 @@ namespace tests
 
     @it("submitted sample has errorCode, errorMessage and errorSeverity=CRITICAL")
     function _()
-      m.enterFakeAdBreak(0)
+      m.enterFakeAdBreak("pre")
       'bs:disable-next-line
       sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
 
@@ -378,7 +390,7 @@ namespace tests
 
     @it("submitted sample has adType=CSAI, adPosition and a valid adImpressionId")
     function _()
-      m.enterFakeAdBreak(0)
+      m.enterFakeAdBreak("pre")
       'bs:disable-next-line
       sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
 
@@ -390,7 +402,7 @@ namespace tests
 
     @it("does not set started=1 since no ad began")
     function _()
-      m.enterFakeAdBreak(0)
+      m.enterFakeAdBreak("pre")
       'bs:disable-next-line
       sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
 
@@ -401,7 +413,7 @@ namespace tests
     function _()
       'bs:disable-next-line
       updateSample({ streamFormat: "hls" })
-      m.enterFakeAdBreak(0)
+      m.enterFakeAdBreak("pre")
       'bs:disable-next-line
       sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
 
@@ -411,7 +423,7 @@ namespace tests
 
     @it("subsequent adBreakEnd does not crash")
     function _()
-      m.enterFakeAdBreak(0)
+      m.enterFakeAdBreak("pre")
       'bs:disable-next-line
       csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
 
@@ -427,11 +439,11 @@ namespace tests
 
     @it("resets state - new ad break can start cleanly after break ends")
     function _()
-      sample1 = m.runFullAd(0)
+      sample1 = m.runFullAd("pre")
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
-      sample2 = m.runFullAd(0)
+      sample2 = m.runFullAd("pre")
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
@@ -454,13 +466,13 @@ namespace tests
 
     @it("complete preroll break: two ads, all quartiles, both samples correct")
     function _()
-      adBreak = m.fakeAdBreak(0)
+      adBreak = m.fakeAdBreak("pre")
       'bs:disable-next-line
       csaiOnAdBreakBegin(adBreak)
 
       ' --- First ad: all quartiles ---
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(adBreak))
+      csaiOnAdBegin(m.fakeAd())
       'bs:disable-next-line
       csaiOnAdFirstQuartile()
       'bs:disable-next-line
@@ -481,7 +493,7 @@ namespace tests
 
       ' --- Second ad: only first quartile, then skipped ---
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(adBreak))
+      csaiOnAdBegin(m.fakeAd())
       'bs:disable-next-line
       csaiOnAdFirstQuartile()
       'bs:disable-next-line
@@ -499,7 +511,7 @@ namespace tests
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
-      sample3 = m.runFullAd(60)
+      sample3 = m.runFullAd("mid")
       m.assertEqual(sample3.adPodPosition, 0)
       m.assertEqual(sample3.adPosition, "mid")
     end function
@@ -517,7 +529,7 @@ namespace tests
     @it("returns true after adBreakBegin")
     function _()
       'bs:disable-next-line
-      csaiOnAdBreakBegin(m.fakeAdBreak(0))
+      csaiOnAdBreakBegin(m.fakeAdBreak("pre"))
 
       'bs:disable-next-line
       result = isCsaiAdBreakInProgress()
@@ -527,7 +539,7 @@ namespace tests
 
     @it("returns true during an active ad")
     function _()
-      m.enterFakeCsaiAd(0)
+      m.enterFakeCsaiAd("pre")
 
       'bs:disable-next-line
       result = isCsaiAdBreakInProgress()
@@ -537,7 +549,7 @@ namespace tests
 
     @it("returns false after adBreakEnd")
     function _()
-      m.runFullAd(0)
+      m.runFullAd("pre")
       'bs:disable-next-line
       csaiOnAdBreakEnd()
 
@@ -574,11 +586,11 @@ namespace tests
 
     ' UTILITY FUNCTIONS
 
-    function fakeAdBreak(timeOffset as integer) as object
-      return { timeOffset: timeOffset }
+    function fakeAdBreak(adPosition as string) as object
+      return { adPosition: adPosition }
     end function
 
-    function fakeAd(adBreak as object) as object
+    function fakeAd() as object
       return {
         id: "test-ad-id",
         adSystem: "test-ad-system",
@@ -588,25 +600,24 @@ namespace tests
         creativeId: "test-creative-id",
         resourceUri: "https://example.com/vast.xml",
         clickThrough: "https://example.com/click",
-        type: "linear",
-        adBreak: adBreak
+        type: "linear"
       }
     end function
 
-    function enterFakeAdBreak(timeOffset as integer)
-      adBreak = m.fakeAdBreak(timeOffset)
+    function enterFakeAdBreak(adPosition as string)
+      adBreak = m.fakeAdBreak(adPosition)
       'bs:disable-next-line
       csaiOnAdBreakBegin(adBreak)
     end function
 
-    function enterFakeCsaiAd(timeOffset as integer)
-      m.enterFakeAdBreak(timeOffset)
+    function enterFakeCsaiAd(adPosition as string)
+      m.enterFakeAdBreak(adPosition)
       'bs:disable-next-line
-      csaiOnAdBegin(m.fakeAd(m.fakeAdBreak(timeOffset)))
+      csaiOnAdBegin(m.fakeAd())
     end function
 
-    function runFullAd(timeOffset as integer) as object
-      m.enterFakeCsaiAd(timeOffset)
+    function runFullAd(adPosition as string) as object
+      m.enterFakeCsaiAd(adPosition)
       'bs:disable-next-line
       return csaiOnAdEnd(invalid)
     end function

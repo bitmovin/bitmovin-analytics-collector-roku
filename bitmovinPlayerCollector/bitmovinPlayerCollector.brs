@@ -908,8 +908,15 @@ sub onAdBreakStarted()
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
   markCsaiAdBreakStartDuringStartup()
 
-  m.collectorCore.callFunc("csaiOnAdBreakBegin", { timeOffset: adBreak.scheduleTime })
+  m.collectorCore.callFunc("csaiOnAdBreakBegin", { adPosition: mapScheduleTimeToCsaiAdPosition(adBreak.scheduleTime) })
 end sub
+
+' The SDK's scheduleTime is 0 for a pre-roll and -1 for a post-roll (a VAST post-roll only from SDK 1.92.0)
+function mapScheduleTimeToCsaiAdPosition(scheduleTime) as string
+  if scheduleTime = 0 then return "pre"
+  if scheduleTime = -1 then return "post"
+  return "mid"
+end function
 
 sub sendAdStateSample()
   duration = m.playerStateTimer.TotalMilliseconds()
