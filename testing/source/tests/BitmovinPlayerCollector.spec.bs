@@ -1779,7 +1779,7 @@ namespace tests
       core = stubCollectorCore(m.node)
       givePlayingSession(m.node)
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1800,7 +1800,7 @@ namespace tests
       core = stubCollectorCore(m.node)
       givePlayingSession(m.node, "paused")
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1828,7 +1828,7 @@ namespace tests
       'bs:disable-next-line
       m.node.csaiAdPhase = "none"
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(0)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1843,7 +1843,7 @@ namespace tests
     @it("clears the content bitrate from the sample for the ad state")
     function _()
       core = stubCollectorCore(m.node)
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(0)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1877,7 +1877,7 @@ namespace tests
       core = stubCollectorCore(m.node)
       givePlayingSession(m.node)
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1902,7 +1902,7 @@ namespace tests
       clock = fakeTimespan(0)
       m.node.playerStateTimer = clock
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
@@ -1941,7 +1941,7 @@ namespace tests
       core = stubCollectorCore(m.node)
       givePlayingSession(m.node)
       m.mockPlayer.callFunc = playerCallFuncAtMidroll()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(15)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
       'bs:disable-next-line
       m.node.currentVideoBitrate = 9728000
 
@@ -1974,23 +1974,28 @@ namespace tests
       m.assertInvalid(m.node.videoTimeAtAdBreakStart)
     end function
 
-    @it("returns to finished after a post-roll, since the SDK leaves playerState at playing")
+    @it("concludes a post-roll's ad state with the finished the SDK sends after the break")
     function _()
       core = stubCollectorCore(m.node)
-      givePlayingSession(m.node, "finished")
+      givePlayingSession(m.node)
       m.mockPlayer.currentTimeForTest = 211.5
       m.mockPlayer.callFunc = playerCallFuncAtTestTime()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(-1)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
       'bs:disable-next-line
       onAdBreakFinished()
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
 
-      samples = getSentStateSamples(core)
-      m.assertEqual(samples.Count(), 1)
-      m.assertEqual(samples[0].state, "ad")
-      m.assertEqual(samples[0].videoTimeStart, 211500)
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, 211500)
+      m.assertEqual(adSamples[0].videoTimeEnd, 211500)
       'bs:disable-next-line
       m.assertEqual(m.node.currentState, "finished")
       ' Heartbeats only fire while collectorCore.playerState is "playing"
@@ -2065,21 +2070,23 @@ namespace tests
     @it("measures a replay's startup in full after a post-roll")
     function _()
       core = stubCollectorCore(m.node)
-      givePlayingSession(m.node, "finished")
-      ' onFinished re-armed the measurement on the first session's timer
+      givePlayingSession(m.node)
       startupTimer = fakeTimespan(90000)
       giveStartupMeasurement(m.node, startupTimer, true)
       'bs:disable-next-line
       m.node.didAttemptPlay = true
       m.mockPlayer.currentTimeForTest = 211.5
       m.mockPlayer.callFunc = playerCallFuncAtTestTime()
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(-1)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
 
       'bs:disable-next-line
       onAdBreakStarted()
       startupTimer.elapsed = 120000
       'bs:disable-next-line
       onAdBreakFinished()
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
 
       'bs:disable-next-line
       onPlay()
@@ -2105,12 +2112,9 @@ namespace tests
       m.mockPlayer.playerState = "playing"
       'bs:disable-next-line
       onPlayerStateChanged()
-      m.mockPlayer.playerState = "finished"
-      'bs:disable-next-line
-      onPlayerStateChanged()
 
       m.mockPlayer.currentTimeForTest = 211.5
-      m.mockPlayer.adBreakStarted = rafAdBreakEvent(-1)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
       startupTimer.elapsed = 620200
       'bs:disable-next-line
       onAdBreakStarted()
@@ -2120,6 +2124,9 @@ namespace tests
       startupTimer.elapsed = 650200
       'bs:disable-next-line
       onAdBreakFinished()
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
       'bs:disable-next-line
       m.assertEqual(m.node.adBreakTimeDuringStartup, 0)
       m.assertEqual(getSentSamplesInState(core, "startup").Count(), 1)
@@ -2311,8 +2318,8 @@ end namespace
 ' The content position a mid-roll interrupts, as the ad state samples report it
 const MIDROLL_POSITION_MS = 15389
 
-function rafAdBreakEvent(scheduleTime)
-  return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", scheduleTime: scheduleTime, ads: [] } }
+function rafAdBreakEvent()
+  return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", ads: [] } }
 end function
 
 'Put the collector inside an open CSAI break, in the ad state.
@@ -2320,7 +2327,6 @@ sub openCsaiBreak(node, videoTimeAtAdBreakStart = MIDROLL_POSITION_MS)
   node.currentState = "ad"
   node.playerStateTimer = CreateObject("roTimespan")
   node.csaiAdPhase = "inBreak"
-  node.isCurrentCsaiAdBreakPostroll = false
   node.videoTimeAtAdBreakStart = videoTimeAtAdBreakStart
 end sub
 
@@ -2376,7 +2382,7 @@ sub givePrerollStartup(node, player, startupTimer)
   giveStartupMeasurement(node, startupTimer)
   player.currentTimeForTest = 0
   player.callFunc = playerCallFuncAtTestTime()
-  player.adBreakStarted = rafAdBreakEvent(0)
+  player.adBreakStarted = rafAdBreakEvent()
 end sub
 
 function playerCallFuncAtMidroll()

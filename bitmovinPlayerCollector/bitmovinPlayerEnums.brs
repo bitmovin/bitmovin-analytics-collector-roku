@@ -31,7 +31,7 @@ function getBitmovinAdBreakTypes()
 end function
 
 ' Where the collector is in a CSAI break. AWAITING_CONTENT is the time between adBreakFinished and
-' content playing, which still counts as ad state.
+' the next player state (content playing, or finished after a post-roll), which still counts as ad state.
 function getCsaiAdPhases()
   return {
     NONE: "none",

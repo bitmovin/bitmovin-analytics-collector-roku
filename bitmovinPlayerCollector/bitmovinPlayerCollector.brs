@@ -876,12 +876,12 @@ end function
 
 ' ====== CSAI (RAF) ad tracking ======
 ' Device-verified order per break: adBreakStarted → (stalling → adStarted → playing → adQuartile×3 →
-' adFinished) per ad → adBreakFinished → content stalling → playing. IMA DAI breaks (SSAI) use the
-' same fields and are left to the public SSAI API.
+' adFinished) per ad → adBreakFinished → content stalling → playing, or finished after a post-roll
+' (SDK 1.92.0+, earlier SDKs never send it). IMA DAI breaks (SSAI) use the same fields and are left
+' to the public SSAI API.
 
 sub resetCsaiAdBreakHelperVariables()
   m.csaiAdPhase = m.csaiAdPhases.NONE
-  m.isCurrentCsaiAdBreakPostroll = false
   m.videoTimeAtAdBreakStart = invalid
 end sub
 
@@ -895,8 +895,6 @@ sub onAdBreakStarted()
   changeState(m.AD_STATE)
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
-  ' scheduleTime follows THEO's timeOffset convention: 0 pre-roll, -1 post-roll, else mid-roll
-  m.isCurrentCsaiAdBreakPostroll = adBreak.scheduleTime = -1
   markCsaiAdBreakStartDuringStartup()
 end sub
 
@@ -929,25 +927,9 @@ end sub
 
 sub onAdBreakFinished()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
-  m.csaiAdPhase = m.csaiAdPhases.NONE
   markCsaiAdBreakEndDuringStartup()
   restartVideoStartTimeoutIfRunning()
 
-  if m.isCurrentCsaiAdBreakPostroll
-    finishAdStateAfterPostroll()
-  else
-    m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
-  end if
-end sub
-
-' The SDK leaves playerState at "playing" after a post-roll, which would keep heartbeats running
-sub finishAdStateAfterPostroll()
-  transitionToState(m.playerStates.FINISHED)
-  m.collectorCore.playerState = m.currentState
-  sendAdStateSample()
-  updateSample({ videoBitrate: m.currentVideoBitrate })
-
-  m.playerStateTimer.Mark()
-  setVideoTimeStart()
-  m.videoTimeAtAdBreakStart = invalid
+  ' Ends with the next player state: content playing after a pre- or mid-roll, finished after a post-roll
+  m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
 end sub
