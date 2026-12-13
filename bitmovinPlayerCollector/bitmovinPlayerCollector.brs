@@ -950,7 +950,8 @@ sub onAdError()
     errorMessage = nonEmptyOrInvalid(rafError.errmsg)
   end if
 
-  m.collectorCore.callFunc("csaiOnAdError", { errorCode: errorCode, errorMessage: errorMessage })
+  ' RAF names the failed ad even when it failed before its Start
+  m.collectorCore.callFunc("csaiOnAdError", { errorCode: errorCode, errorMessage: errorMessage, ad: toCsaiAd(rafError) })
 end sub
 
 ' "" or a non-numeric code (e.g. "VAST-303") means no code, not 0
@@ -983,13 +984,13 @@ end sub
 sub onAdStarted()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
 
-  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted))
+  ' The SDK leaves its own ad.id empty; RAF's context is at ad.data
+  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted?.ad?.data))
 end sub
 
-' Maps adStarted to the ad shape csaiOnAdBegin reads (THEO's Ad). The SDK leaves its own
-' ad.id/clickThroughUrl empty; RAF's ad is at ad.data.ad (device-verified).
-function toCsaiAd(adEvent) as dynamic
-  rafContext = adEvent?.ad?.data
+' Maps RAF's Start or Error context to the ad shape the CSAI core copies to the ad sample (applyCsaiAd,
+' THEO's Ad). RAF's ad is at context.ad for both (device-verified).
+function toCsaiAd(rafContext) as dynamic
   rafAd = rafContext?.ad
   if rafAd = invalid then return invalid
 

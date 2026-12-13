@@ -394,6 +394,17 @@ namespace tests
       m.assertTrue(sample.timeSinceAdStartedInMs >= 0)
     end function
 
+    @it("keeps the started ad's fields when the error names another ad")
+    function _()
+      m.enterFakeCsaiAd("pre")
+      otherAd = m.fakeAd()
+      otherAd.id = "other-ad-id"
+      'bs:disable-next-line
+      sample = csaiOnAdError({ errorCode: 200, errorMessage: "playback error", ad: otherAd })
+
+      m.assertEqual(sample.adId, "test-ad-id")
+    end function
+
     @it("handles invalid error object gracefully")
     function _()
       m.enterFakeCsaiAd("pre")
@@ -459,6 +470,36 @@ namespace tests
 
       m.assertFalse(sample.isSlate)
       m.assertInvalid(sample.streamFormat)
+    end function
+
+    @it("fills in the failed ad's fields when the error names the ad")
+    function _()
+      m.enterFakeAdBreak("pre")
+      ad = m.fakeAd()
+      ad.customData = { adtitle: "Failed Ad" }
+      ad.mimeType = "video/mp4"
+      'bs:disable-next-line
+      sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile", ad: ad })
+
+      m.assertEqual(sample.adId, "test-ad-id")
+      m.assertEqual(sample.adSystem, "test-ad-system")
+      m.assertEqual(sample.creativeId, "test-creative-id")
+      m.assertEqual(sample.adDuration, 30000)
+      m.assertEqual(sample.adTagUrl, "https://example.com/vast.xml")
+      m.assertEqual(sample.adTitle, "Failed Ad")
+      m.assertEqual(sample.streamFormat, "video/mp4")
+      m.assertInvalid(sample.started)
+      m.assertEqual(sample.errorCode, 405)
+    end function
+
+    @it("leaves the ad fields out when the error names no ad, as THEO's errors do")
+    function _()
+      m.enterFakeAdBreak("pre")
+      'bs:disable-next-line
+      sample = csaiOnAdError({ errorCode: 405, errorMessage: "Problem displaying MediaFile" })
+
+      m.assertInvalid(sample.adId)
+      m.assertInvalid(sample.adTitle)
     end function
 
     @it("subsequent adBreakEnd does not crash")

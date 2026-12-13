@@ -2612,6 +2612,25 @@ namespace tests
       m.assertEqual(calls[0].arg.errorMessage, "media file not found")
     end function
 
+    @it("passes the ad RAF names in its Error context, which has no Start when the media file fails to load")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      ' RAF's Error context has the same ad shape as its Start context (device-verified)
+      m.mockPlayer.adError = { type: "adError", data: { type: "Error", errcode: "405", errmsg: "Problem displaying MediaFile", ad: rafAdStartedEvent().ad.data.ad } }
+
+      'bs:disable-next-line
+      onAdError()
+
+      ad = findCoreCalls(core, "csaiOnAdError")[0].arg.ad
+      m.assertEqual(ad.id, "5937252921")
+      m.assertEqual(ad.adSystem, "GDFP")
+      m.assertEqual(ad.creativeId, "57859154776")
+      m.assertEqual(ad.duration, 10)
+      m.assertEqual(ad.mimeType, "video/mp4")
+      m.assertEqual(ad.customData.adtitle, "External - Pod Midroll 1")
+    end function
+
     @it("reports a LongInteger error code as RAF sent it")
     function _()
       core = stubCollectorCore(m.node)
@@ -2654,6 +2673,7 @@ namespace tests
       m.assertEqual(calls.Count(), 1)
       m.assertInvalid(calls[0].arg.errorCode)
       m.assertInvalid(calls[0].arg.errorMessage)
+      m.assertInvalid(calls[0].arg.ad)
     end function
 
     @it("drops ad errors outside a break, such as a scheduled break with no ads")
