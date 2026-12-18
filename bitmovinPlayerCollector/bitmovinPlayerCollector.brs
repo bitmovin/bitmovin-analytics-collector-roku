@@ -10,6 +10,7 @@ sub init()
   m.AD_STATE = getAdStateName()
   m.adBreakTypes = getBitmovinAdBreakTypes()
   m.csaiAdPhases = getCsaiAdPhases()
+  m.adQuartiles = getBitmovinAdQuartiles()
   m.adBreakTimeDuringStartup = 0
   m.startupTimerAtAdBreakBegin = -1
   resetCsaiAdBreakHelperVariables()
@@ -96,6 +97,10 @@ sub setUpObservers()
   m.player.observeFieldScoped("destroy", "onDestroy")
 
   m.player.observeFieldScoped("adBreakStarted", "onAdBreakStarted")
+  m.player.observeFieldScoped("adStarted", "onAdStarted")
+  m.player.observeFieldScoped("adQuartile", "onAdQuartile")
+  m.player.observeFieldScoped("adFinished", "onAdFinished")
+  m.player.observeFieldScoped("adSkipped", "onAdSkipped")
   m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
@@ -120,6 +125,10 @@ sub unobserveFields(isDestroy = false)
     m.player.unobserveFieldScoped("destroy")
 
     m.player.unobserveFieldScoped("adBreakStarted")
+    m.player.unobserveFieldScoped("adStarted")
+    m.player.unobserveFieldScoped("adQuartile")
+    m.player.unobserveFieldScoped("adFinished")
+    m.player.unobserveFieldScoped("adSkipped")
     m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
@@ -883,6 +892,7 @@ end function
 sub resetCsaiAdBreakHelperVariables()
   m.csaiAdPhase = m.csaiAdPhases.NONE
   m.videoTimeAtAdBreakStart = invalid
+  m.csaiAdTagUrl = invalid
 end sub
 
 sub onAdBreakStarted()
@@ -895,8 +905,20 @@ sub onAdBreakStarted()
   changeState(m.AD_STATE)
 
   m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
+  ' The configured tag, as on web. RAF's own ad server URL is a local file for a sideloaded ad
+  ' manifest and the last URL for a VAST wrapper. Older SDKs do not publish the tag.
+  m.csaiAdTagUrl = nonEmptyOrInvalid(adBreak.tag?.url)
   markCsaiAdBreakStartDuringStartup()
+
+  m.collectorCore.callFunc("csaiOnAdBreakBegin", { adPosition: mapScheduleTimeToCsaiAdPosition(adBreak.scheduleTime) })
 end sub
+
+' The SDK's scheduleTime is 0 for a pre-roll and -1 for a post-roll (a VAST post-roll only from SDK 1.92.0)
+function mapScheduleTimeToCsaiAdPosition(scheduleTime) as string
+  if scheduleTime = 0 then return "pre"
+  if scheduleTime = -1 then return "post"
+  return "mid"
+end function
 
 sub sendAdStateSample()
   duration = m.playerStateTimer.TotalMilliseconds()
@@ -913,9 +935,15 @@ sub applyAdBreakPositionToSample(sample)
   sample.videoTimeEnd = m.videoTimeAtAdBreakStart
 end sub
 
-' An unload, error or destroy cuts a break short without adBreakFinished. Callers conclude the
+' An unload, error, destroy or RAF Close cuts a break short without adBreakFinished. Callers conclude the
 ' ad state sample.
 sub closeCsaiAdBreakForTeardown()
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
+    ' The ad on the screen ends here without completing, so it is closed. The SDK unloads before it
+    ' sets a player error, so this is also the ad's sample for an error during an ad.
+    m.collectorCore.callFunc("csaiOnAdClose")
+    m.collectorCore.callFunc("csaiOnAdBreakEnd")
+  end if
   markCsaiAdBreakEndDuringStartup()
   resetCsaiAdBreakHelperVariables()
   if m.currentState <> m.AD_STATE then return
@@ -925,8 +953,85 @@ sub closeCsaiAdBreakForTeardown()
   m.collectorCore.playerState = m.currentState
 end sub
 
+' For the ad samples only; the ad state sample is one per break
+sub onAdStarted()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted))
+end sub
+
+' Maps adStarted to the ad shape csaiOnAdBegin reads (THEO's Ad). The SDK leaves its own
+' ad.id/clickThroughUrl empty; RAF's ad is at ad.data.ad (device-verified).
+function toCsaiAd(adEvent) as dynamic
+  rafContext = adEvent?.ad?.data
+  rafAd = rafContext?.ad
+  if rafAd = invalid then return invalid
+
+  return {
+    id: nonEmptyOrInvalid(rafAd.adid),
+    adSystem: nonEmptyOrInvalid(rafAd.adsystem),
+    duration: rafAd.duration,
+    creativeId: nonEmptyOrInvalid(rafAd.creativeid),
+    clickThrough: nonEmptyOrInvalid(rafAd.clickthrough),
+    resourceUri: m.csaiAdTagUrl,
+    type: "linear",
+    ' THEO's customData is this same RAF ad
+    customData: rafAd,
+    mimeType: getFirstStreamMimeType(rafAd.streams)
+  }
+end function
+
+' RAF does not say which stream it plays; renditions share their container
+function getFirstStreamMimeType(streams) as dynamic
+  if type(streams) <> "roArray" or streams.Count() = 0 then return invalid
+  return nonEmptyOrInvalid(streams[0]?.mimetype)
+end function
+
+' RAF sends "" for VAST elements that are missing, so empty means absent
+function nonEmptyOrInvalid(value) as dynamic
+  if value = invalid then return invalid
+  if GetInterface(value, "ifString") <> invalid and value = "" then return invalid
+  return value
+end function
+
+sub onAdQuartile()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  quartile = m.player.adQuartile?.quartile
+  if quartile = m.adQuartiles.FIRST
+    m.collectorCore.callFunc("csaiOnAdFirstQuartile")
+  else if quartile = m.adQuartiles.MIDPOINT
+    m.collectorCore.callFunc("csaiOnAdMidpoint")
+  else if quartile = m.adQuartiles.THIRD
+    m.collectorCore.callFunc("csaiOnAdThirdQuartile")
+  end if
+end sub
+
+sub onAdFinished()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+  m.collectorCore.callFunc("csaiOnAdEnd")
+end sub
+
+' The SDK reports both RAF Skip and RAF Close (Back) as adSkipped
+sub onAdSkipped()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  if m.player.adSkipped?.ad?.data?.type = "Close"
+    ' The whole pod ends and nothing follows: no adBreakFinished, no content (device-verified)
+    handleIntermediateState(m.currentState)
+    closeCsaiAdBreakForTeardown()
+    ' As at adBreakFinished: the break's time does not count toward the startup budget
+    restartVideoStartTimeoutIfRunning()
+  else
+    ' A skip ends only this ad; the break continues with the next one
+    m.collectorCore.callFunc("csaiOnAdSkip")
+  end if
+end sub
+
 sub onAdBreakFinished()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  m.collectorCore.callFunc("csaiOnAdBreakEnd")
   markCsaiAdBreakEndDuringStartup()
   restartVideoStartTimeoutIfRunning()
 

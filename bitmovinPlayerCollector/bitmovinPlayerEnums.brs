@@ -39,3 +39,12 @@ function getCsaiAdPhases()
     AWAITING_CONTENT: "awaitingContent"
   }
 end function
+
+' `quartile` values of the SDK's adQuartile event
+function getBitmovinAdQuartiles()
+  return {
+    FIRST: "firstQuartile",
+    MIDPOINT: "midpoint",
+    THIRD: "thirdQuartile"
+  }
+end function

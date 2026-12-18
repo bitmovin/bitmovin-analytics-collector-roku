@@ -898,7 +898,7 @@ sub onAdBreakBegin(eventData = invalid)
     updateSample({ videoBitrate: invalid })
     m.currentTimeAtAdBreakStart = getCurrentPlayerTimeInMs()
     m.isCurrentAdBreakPostroll = (mapTimeOffsetToAdPosition(adBreak?.timeOffset) = "postroll")
-    m.collectorCore.callFunc("csaiOnAdBreakBegin", adBreak)
+    m.collectorCore.callFunc("csaiOnAdBreakBegin", { adPosition: mapTimeOffsetToCsaiAdPosition(adBreak?.timeOffset) })
     markCsaiAdBreakStartDuringStartup()
   end if
 end sub
@@ -1001,6 +1001,13 @@ function isSsaiAdBreak(adBreak)
     if supportedIntegration = normalized then return true
   end for
   return false
+end function
+
+' THEO's timeOffset is 0 for a pre-roll and -1 for a post-roll
+function mapTimeOffsetToCsaiAdPosition(timeOffset) as string
+  if timeOffset = 0 then return "pre"
+  if timeOffset = -1 then return "post"
+  return "mid"
 end function
 
 function mapTimeOffsetToAdPosition(timeOffset)

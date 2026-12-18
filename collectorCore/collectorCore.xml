@@ -34,6 +34,7 @@
     <function name="csaiOnAdBegin"/>
     <function name="csaiOnAdEnd"/>
     <function name="csaiOnAdSkip"/>
+    <function name="csaiOnAdClose"/>
     <function name="csaiOnAdBreakEnd"/>
     <function name="csaiOnAdFirstQuartile"/>
     <function name="csaiOnAdMidpoint"/>

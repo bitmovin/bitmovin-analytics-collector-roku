@@ -5218,6 +5218,31 @@ namespace tests
       m.node.collectorCore = originalCollectorCore
     end function
 
+    @it("opens the CSAI break with the ad position mapped from THEO's timeOffset")
+    @params(0, "pre")
+    @params(22.719, "mid")
+    @params(-1, "post")
+    @params(invalid, "mid")
+    function _(timeOffset, expectedPosition)
+      testContext = { adBreakArg: invalid }
+      originalCollectorCore = m.node.collectorCore
+
+      m.node.collectorCore = {
+        callFunc: function(funcName as string, arg1 = invalid, arg2 = invalid)
+          if funcName = "csaiOnAdBreakBegin" then m.testContext.adBreakArg = arg1
+          return true
+        end function,
+        testContext: testContext
+      }
+
+      'bs:disable-next-line
+      onAdBreakBegin({ adBreak: { integration: "csai", timeOffset: timeOffset } })
+
+      m.assertEqual(testContext.adBreakArg, { adPosition: expectedPosition })
+
+      m.node.collectorCore = originalCollectorCore
+    end function
+
     @it("routes to CSAI path and calls csaiOnAdBreakBegin for csai integration")
     function _()
       testContext = { calledFuncs: {}, updateSampleArg: invalid }
