@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [unreleased]
 
-## 2.32.0
+## v2.32.0
 
 ### Added
 - Ad state tracking for client-side ad breaks on the Bitmovin player collector. A post-roll's ad state ends with the `finished` that Bitmovin Player Roku SDK 1.92.0 or later sends after the break
