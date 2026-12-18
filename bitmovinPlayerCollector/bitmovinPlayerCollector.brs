@@ -101,6 +101,7 @@ sub setUpObservers()
   m.player.observeFieldScoped("adQuartile", "onAdQuartile")
   m.player.observeFieldScoped("adFinished", "onAdFinished")
   m.player.observeFieldScoped("adSkipped", "onAdSkipped")
+  m.player.observeFieldScoped("adError", "onAdError")
   m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
@@ -129,6 +130,7 @@ sub unobserveFields(isDestroy = false)
     m.player.unobserveFieldScoped("adQuartile")
     m.player.unobserveFieldScoped("adFinished")
     m.player.unobserveFieldScoped("adSkipped")
+    m.player.unobserveFieldScoped("adError")
     m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
@@ -935,6 +937,31 @@ sub applyAdBreakPositionToSample(sample)
   sample.videoTimeEnd = m.videoTimeAtAdBreakStart
 end sub
 
+' Errors outside a break (NoAdsError, AdManifestLoadError) have no ad and are dropped
+sub onAdError()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+
+  ' RAF's Error tracking context, same keys THEO reads. Device-verified: errcode is a string ("405").
+  rafError = m.player.adError?.data
+  errorCode = invalid
+  errorMessage = invalid
+  if rafError <> invalid
+    errorCode = toIntegerErrorCode(rafError.errcode)
+    errorMessage = nonEmptyOrInvalid(rafError.errmsg)
+  end if
+
+  ' RAF names the failed ad even when it failed before its Start
+  m.collectorCore.callFunc("csaiOnAdError", { errorCode: errorCode, errorMessage: errorMessage, ad: toCsaiAd(rafError) })
+end sub
+
+' "" or a non-numeric code (e.g. "VAST-303") means no code, not 0
+function toIntegerErrorCode(value) as dynamic
+  if value = invalid or GetInterface(value, "ifToStr") = invalid then return invalid
+  text = value.ToStr()
+  if not CreateObject("roRegex", "^-?\d+$", "").IsMatch(text) then return invalid
+  return CInt(Val(text))
+end function
+
 ' An unload, error, destroy or RAF Close cuts a break short without adBreakFinished. Callers conclude the
 ' ad state sample.
 sub closeCsaiAdBreakForTeardown()
@@ -957,13 +984,13 @@ end sub
 sub onAdStarted()
   if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
 
-  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted))
+  ' The SDK leaves its own ad.id empty; RAF's context is at ad.data
+  m.collectorCore.callFunc("csaiOnAdBegin", toCsaiAd(m.player.adStarted?.ad?.data))
 end sub
 
-' Maps adStarted to the ad shape csaiOnAdBegin reads (THEO's Ad). The SDK leaves its own
-' ad.id/clickThroughUrl empty; RAF's ad is at ad.data.ad (device-verified).
-function toCsaiAd(adEvent) as dynamic
-  rafContext = adEvent?.ad?.data
+' Maps RAF's Start or Error context to the ad shape the CSAI core copies to the ad sample (applyCsaiAd,
+' THEO's Ad). RAF's ad is at context.ad for both (device-verified).
+function toCsaiAd(rafContext) as dynamic
   rafAd = rafContext?.ad
   if rafAd = invalid then return invalid
 

@@ -42,24 +42,28 @@ sub csaiOnAdBegin(ad = invalid)
   adSample = createCsaiAdSample()
   adSample.adStartupTime = adStartupTime
   adSample.started = 1
-
-  if ad <> invalid
-    adSample.adId = ad.id
-    adSample.adSystem = ad.adSystem
-    if ad.duration <> invalid then adSample.adDuration = ad.duration * 1000
-    if ad.width <> invalid then adSample.adPlaybackWidth = ad.width
-    if ad.height <> invalid then adSample.adPlaybackHeight = ad.height
-    if ad.creativeId <> invalid then adSample.creativeId = ad.creativeId
-    ' THEO's resourceUri is the VAST tag URL, not the media file.
-    if ad.resourceUri <> invalid then adSample.adTagUrl = ad.resourceUri
-    if ad.clickThrough <> invalid then adSample.adClickthroughUrl = ad.clickThrough
-    if ad.type <> invalid then adSample.isLinear = ad.type = "linear"
-    applyCsaiRafMetadata(adSample, ad)
-  end if
+  applyCsaiAd(adSample, ad)
 
   adSample.adPosition = getCsaiAdPosition()
 
   m.activeCsaiAdSample = adSample
+end sub
+
+' Copies the ad's fields to the ad sample
+sub applyCsaiAd(adSample, ad)
+  if ad = invalid then return
+
+  adSample.adId = ad.id
+  adSample.adSystem = ad.adSystem
+  if ad.duration <> invalid then adSample.adDuration = ad.duration * 1000
+  if ad.width <> invalid then adSample.adPlaybackWidth = ad.width
+  if ad.height <> invalid then adSample.adPlaybackHeight = ad.height
+  if ad.creativeId <> invalid then adSample.creativeId = ad.creativeId
+  ' THEO's resourceUri is the VAST tag URL, not the media file.
+  if ad.resourceUri <> invalid then adSample.adTagUrl = ad.resourceUri
+  if ad.clickThrough <> invalid then adSample.adClickthroughUrl = ad.clickThrough
+  if ad.type <> invalid then adSample.isLinear = ad.type = "linear"
+  applyCsaiRafMetadata(adSample, ad)
 end sub
 
 ' A fresh CSAI ad sample with the fields every CSAI ad sample shares; takes the next adIndex and
@@ -142,6 +146,8 @@ function csaiOnAdError(error = invalid) as object
       m.csaiAdBreakStartTimer = invalid
     end if
     adSample.adPosition = getCsaiAdPosition()
+    ' The ad failed before it started, so no csaiOnAdBegin filled its fields
+    applyCsaiAd(adSample, error?.ad)
     m.activeCsaiAdSample = adSample
   end if
 
