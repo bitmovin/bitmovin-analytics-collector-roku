@@ -7,6 +7,12 @@ sub init()
   m.playerStateTimer = CreateObject("roTimespan")
   m.appInfo = CreateObject("roAppInfo")
   m.deviceInfo = CreateObject("roDeviceInfo")
+  m.AD_STATE = getAdStateName()
+  m.adBreakTypes = getBitmovinAdBreakTypes()
+  m.csaiAdPhases = getCsaiAdPhases()
+  m.adBreakTimeDuringStartup = 0
+  m.startupTimerAtAdBreakBegin = -1
+  resetCsaiAdBreakHelperVariables()
 end sub
 
 sub initializeAnalytics(config = invalid)
@@ -62,9 +68,14 @@ sub destroy(param = invalid)
       sampleData.played = duration
     else if effectiveState = m.playerStates.PAUSED
       sampleData.paused = duration
+    else if effectiveState = m.AD_STATE
+      sampleData.played = duration
+      applyAdBreakPositionToSample(sampleData)
     end if
     decorateSampleWithPlaybackData(sampleData)
     updateSample(sampleData)
+    closeCsaiAdBreakForTeardown()
+    clearVideoStartTimeoutTimer()
     m.collectorCore.callFunc("internalDestroy", invalid)
   end if
 end sub
@@ -83,6 +94,9 @@ sub setUpObservers()
 
   m.player.observeFieldScoped("error", "onError")
   m.player.observeFieldScoped("destroy", "onDestroy")
+
+  m.player.observeFieldScoped("adBreakStarted", "onAdBreakStarted")
+  m.player.observeFieldScoped("adBreakFinished", "onAdBreakFinished")
 
   m.collectorCore.observeFieldScoped("fireHeartbeat", "onHeartbeat")
 end sub
@@ -104,6 +118,9 @@ sub unobserveFields(isDestroy = false)
 
     m.player.unobserveFieldScoped("error")
     m.player.unobserveFieldScoped("destroy")
+
+    m.player.unobserveFieldScoped("adBreakStarted")
+    m.player.unobserveFieldScoped("adBreakFinished")
   end if
 
   if m.collectorCore <> invalid
@@ -133,10 +150,26 @@ sub setUpHelperVariables()
   m.observersTornDown = false
 
   m.pendingErrorSession = invalid
+
+  m.adBreakTimeDuringStartup = 0
+  m.startupTimerAtAdBreakBegin = -1
+  resetCsaiAdBreakHelperVariables()
 end sub
 
 sub onPlayerStateChanged()
-  transitionToState(m.player.playerState)
+  ' During a CSAI break the SDK reports the ad's own playback here
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then return
+  if m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
+    ' As in THEO, content's resume (stalling → playing) still counts as ad state
+    if m.player.playerState = m.playerStates.STALLING then return
+    m.csaiAdPhase = m.csaiAdPhases.NONE
+  end if
+
+  changeState(m.player.playerState)
+end sub
+
+sub changeState(nextState)
+  transitionToState(nextState)
   m.collectorCore.playerState = m.currentState
 
   setVideoTimeEnd()
@@ -166,6 +199,10 @@ sub handlePreviousState(previousState)
     onPaused(previousState)
   else if previousState = m.playerStates.STALLING and m.currentState <> m.playerStates.READY
     onBufferingEnd()
+  else if previousState = m.AD_STATE
+    sendAdStateSample()
+    updateSample({ videoBitrate: m.currentVideoBitrate })
+    m.videoTimeAtAdBreakStart = invalid
   end if
 end sub
 
@@ -181,6 +218,10 @@ sub handleCurrentState()
     if playerConfig.autoplay = false
       stopVideoStartUpTimer()
     end if
+  else if m.currentState = m.AD_STATE
+    ' Ad state samples are pinned to the content position the break interrupted
+    m.videoTimeAtAdBreakStart = getCurrentPlayerTimeInMs()
+    updateSample({ videoBitrate: invalid })
   end if
 end sub
 
@@ -214,7 +255,7 @@ end sub
 
 sub onPaused(state)
   ' If we did not change from the pause state to playing that means a seek is happening
-  if m.currentState <> m.playerStates.PLAYING then return
+  if m.currentState <> m.playerStates.PLAYING and m.currentState <> m.AD_STATE then return
 
   paused = m.playerStateTimer.TotalMilliseconds()
   eventData = {
@@ -339,6 +380,7 @@ sub processQualityChangeEvent(newBitrate)
   if newBitrate = invalid then return
 
   m.currentVideoBitrate = newBitrate
+  if m.currentState = m.AD_STATE then return
 
   ' Only send a qualityChange sample when playing; on the initial event the player is not playing yet
   if m.currentState = m.playerStates.PLAYING
@@ -457,6 +499,8 @@ sub sendErrorSample(transformedErrorSample, duration)
     unobserveFields()
     m.collectorCore.callFunc("onError", transformedErrorSample)
     m.collectorCore.callFunc("adBreakEnd")
+    ' An SDK error without an unload first leaves the CSAI break open
+    closeCsaiAdBreakForTeardown()
   end if
 
   m.pendingErrorSession = invalid
@@ -632,16 +676,43 @@ sub onSourceUnloaded()
   ' Source may be unloaded without a subsequent sourceLoaded/destroy event, so close out
   ' any active SSAI ad break here rather than leaving it open indefinitely.
   m.collectorCore.callFunc("adBreakEnd")
+  closeCsaiAdBreakForTeardown()
 end sub
 
 sub startVideoStartUpTimer()
   m.videoStartupTimer = createObject("roTimeSpan")
+  m.adBreakTimeDuringStartup = 0
+  ' A restart inside a startup break (e.g. play during a pre-roll) keeps the rest of the break excluded
+  if m.startupTimerAtAdBreakBegin >= 0 then m.startupTimerAtAdBreakBegin = 0
+end sub
+
+function isVideoStartupMeasurementRunning() as boolean
+  return m.videoStartupTimer <> invalid and m.videoStartUpTime < 0
+end function
+
+' A CSAI break during startup is excluded from the startup time, as in THEO. didVideoPlay keeps a
+' post-roll out: onFinished re-arms the measurement.
+sub markCsaiAdBreakStartDuringStartup()
+  if m.didVideoPlay or not isVideoStartupMeasurementRunning() then return
+  if m.startupTimerAtAdBreakBegin >= 0 then return
+
+  m.startupTimerAtAdBreakBegin = m.videoStartupTimer.TotalMilliseconds()
+end sub
+
+sub markCsaiAdBreakEndDuringStartup()
+  if m.startupTimerAtAdBreakBegin < 0 then return
+
+  m.adBreakTimeDuringStartup = m.adBreakTimeDuringStartup + (m.videoStartupTimer.TotalMilliseconds() - m.startupTimerAtAdBreakBegin)
+  m.startupTimerAtAdBreakBegin = -1
 end sub
 
 sub stopVideoStartUpTimer()
   if m.videoStartupTimer = invalid or m.videoStartupTime >= 0 then return
 
-  m.videoStartUpTime = m.videoStartupTimer.TotalMilliseconds()
+  ' Conclude a break that is still open, so its elapsed part is excluded too
+  markCsaiAdBreakEndDuringStartup()
+  m.videoStartUpTime = m.videoStartupTimer.TotalMilliseconds() - m.adBreakTimeDuringStartup
+  if m.videoStartUpTime < 1 then m.videoStartUpTime = 1
 
   eventData = {
     videoStartupTime: m.videoStartupTime,
@@ -680,7 +751,18 @@ sub clearVideoStartTimeoutTimer()
   m.videoStartTimeoutTimer.control = "stop"
 end sub
 
+' Content gets the full budget after a startup ad break; a stopped Timer stays stopped
+sub restartVideoStartTimeoutIfRunning()
+  if m.videoStartTimeoutTimer.control = "start" then m.videoStartTimeoutTimer.control = "start"
+end sub
+
 sub onVideoStartTimeout()
+  ' The budget does not count while a startup ad break is open
+  if m.startupTimerAtAdBreakBegin >= 0
+    m.videoStartTimeoutTimer.control = "start"
+    return
+  end if
+
   durationMilliseconds = m.videoStartTimeoutTimer.duration * 1000
   videoStartFailed(m.videoStartFailedEvents.Timeout, durationMilliseconds, m.player.playerState)
 end sub
@@ -791,3 +873,63 @@ end function
 function adQuartileFinished(adQuartile, adQuartileMetadata = invalid)
   m.collectorCore.callFunc("adQuartileFinished", adQuartile, adQuartileMetadata)
 end function
+
+' ====== CSAI (RAF) ad tracking ======
+' Device-verified order per break: adBreakStarted → (stalling → adStarted → playing → adQuartile×3 →
+' adFinished) per ad → adBreakFinished → content stalling → playing, or finished after a post-roll
+' (SDK 1.92.0+, earlier SDKs never send it). IMA DAI breaks (SSAI) use the same fields and are left
+' to the public SSAI API.
+
+sub resetCsaiAdBreakHelperVariables()
+  m.csaiAdPhase = m.csaiAdPhases.NONE
+  m.videoTimeAtAdBreakStart = invalid
+end sub
+
+sub onAdBreakStarted()
+  adBreak = m.player.adBreakStarted?.adBreak
+  if adBreak = invalid or adBreak.type <> m.adBreakTypes.RAF then return
+  if m.csaiAdPhase = m.csaiAdPhases.IN_BREAK then return
+
+  ' One ad state sample per break, as on web and Android. For back-to-back breaks this is ad → ad,
+  ' which concludes the previous break's sample in handlePreviousState().
+  changeState(m.AD_STATE)
+
+  m.csaiAdPhase = m.csaiAdPhases.IN_BREAK
+  markCsaiAdBreakStartDuringStartup()
+end sub
+
+sub sendAdStateSample()
+  duration = m.playerStateTimer.TotalMilliseconds()
+  eventData = { played: duration }
+  applyAdBreakPositionToSample(eventData)
+
+  sendAnalyticsRequestAndClearValues(eventData, duration, m.AD_STATE)
+end sub
+
+sub applyAdBreakPositionToSample(sample)
+  if m.videoTimeAtAdBreakStart = invalid then return
+
+  sample.videoTimeStart = m.videoTimeAtAdBreakStart
+  sample.videoTimeEnd = m.videoTimeAtAdBreakStart
+end sub
+
+' An unload, error or destroy cuts a break short without adBreakFinished. Callers conclude the
+' ad state sample.
+sub closeCsaiAdBreakForTeardown()
+  markCsaiAdBreakEndDuringStartup()
+  resetCsaiAdBreakHelperVariables()
+  if m.currentState <> m.AD_STATE then return
+
+  ' Otherwise the next source's first state change sends the time since the teardown as ad time
+  transitionToState(m.playerStates.READY)
+  m.collectorCore.playerState = m.currentState
+end sub
+
+sub onAdBreakFinished()
+  if m.csaiAdPhase <> m.csaiAdPhases.IN_BREAK then return
+  markCsaiAdBreakEndDuringStartup()
+  restartVideoStartTimeoutIfRunning()
+
+  ' Ends with the next player state: content playing after a pre- or mid-roll, finished after a post-roll
+  m.csaiAdPhase = m.csaiAdPhases.AWAITING_CONTENT
+end sub

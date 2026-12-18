@@ -55,6 +55,18 @@ namespace tests
       'bs:disable-next-line
       m.node.observersTornDown = false
 
+      ' The node outlives each test, so CSAI and startup state must not leak between them
+      'bs:disable-next-line
+      resetCsaiAdBreakHelperVariables()
+      'bs:disable-next-line
+      m.node.startupTimerAtAdBreakBegin = -1
+      'bs:disable-next-line
+      m.node.adBreakTimeDuringStartup = 0
+      'bs:disable-next-line
+      m.node.videoStartupTimer = invalid
+      'bs:disable-next-line
+      m.node.videoStartUpTime = -1
+
       m.realCollectorCore = m.node.collectorCore
     end function
 
@@ -1738,8 +1750,660 @@ namespace tests
       m.assertNotInvalid(finalSample.time)
     end function
 
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    @describe("CSAI ad tracking - ad events")
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+    @it("leaves IMA DAI breaks alone, since they are SSAI and tracked through the public API")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.adBreakStarted = { adBreak: { type: "imaDaiAdBreak", scheduleTime: 15 } }
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+
+      m.assertEqual(core.calls.Count(), 0)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "playing")
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "none")
+    end function
+
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    @describe("CSAI ad tracking - content state during a break")
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+    @it("concludes the playing content at a mid-roll and switches to the ad state")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+
+      samples = getSentStateSamples(core)
+      m.assertEqual(samples.Count(), 1)
+      m.assertEqual(samples[0].state, "playing")
+      m.assertNotInvalid(samples[0].played)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+      m.assertEqual(m.node.collectorCore.playerState, "ad")
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoTimeAtAdBreakStart, MIDROLL_POSITION_MS)
+    end function
+
+    @it("concludes the paused content when a break starts while paused")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node, "paused")
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+
+      samples = getSentStateSamples(core)
+      m.assertEqual(samples.Count(), 1)
+      m.assertEqual(samples[0].state, "paused")
+      m.assertNotInvalid(samples[0].paused)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+    end function
+
+    @it("reports the ad state, not a parked pre-ready state, when destroyed during a break")
+    function _()
+      core = stubCollectorCore(m.node)
+      ' A source change parked the old source's playing time on PLAYING → READY
+      'bs:disable-next-line
+      m.node.currentState = "ready"
+      'bs:disable-next-line
+      m.node.playerStateTimer = CreateObject("roTimespan")
+      'bs:disable-next-line
+      m.node.priorStateBeforeReady = "playing"
+      'bs:disable-next-line
+      m.node.priorDurationBeforeReady = 5000
+      'bs:disable-next-line
+      m.node.csaiAdPhase = "none"
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      destroy()
+
+      finalSample = getSentStateSamples(core)[0]
+      m.assertEqual(finalSample.state, "ad")
+      m.assertNotEqual(finalSample.played, 5000)
+    end function
+
+    @it("clears the content bitrate from the sample for the ad state")
+    function _()
+      core = stubCollectorCore(m.node)
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+
+      cleared = false
+      for each sample in core.capturedSamples
+        if sample.DoesExist("videoBitrate") and sample.videoBitrate = invalid then cleared = true
+      end for
+      m.assertTrue(cleared)
+    end function
+
+    @it("ignores the playerState changes the SDK reports for the ad's own playback")
+    @params("stalling")
+    @params("playing")
+    @params("paused")
+    function _(adPlaybackState)
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.playerState = adPlaybackState
+
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      m.assertEqual(core.calls.Count(), 0)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+    end function
+
+    @it("sends one ad state sample per break, pinned to the interrupted content position")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(adSamples[0].videoTimeEnd, MIDROLL_POSITION_MS)
+      m.assertNotInvalid(adSamples[0].played)
+    end function
+
+    @it("sends a separate ad state sample for each of two back-to-back breaks")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      ' += rather than =, so a missing Mark() adds the first break's time to the second sample
+      clock = fakeTimespan(0)
+      m.node.playerStateTimer = clock
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      clock.elapsed += 10000
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.assertEqual(getSentAdStateSamples(core).Count(), 0)
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      m.assertEqual(getSentAdStateSamples(core).Count(), 1)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+      clock.elapsed += 20000
+
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 2)
+      for each sample in adSamples
+        m.assertEqual(sample.videoTimeStart, MIDROLL_POSITION_MS)
+        m.assertEqual(sample.videoTimeEnd, MIDROLL_POSITION_MS)
+      end for
+      m.assertEqual(adSamples[0].played, 10000)
+      m.assertEqual(adSamples[1].played, 20000)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "playing")
+    end function
+
+    @it("keeps the ad state through content's resume buffering and concludes it when content plays")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.callFunc = playerCallFuncAtMidroll()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+      'bs:disable-next-line
+      m.node.currentVideoBitrate = 9728000
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdBreakFinished()
+
+      m.mockPlayer.playerState = "stalling"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      m.assertEqual(getSentAdStateSamples(core).Count(), 0)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(adSamples[0].videoTimeEnd, MIDROLL_POSITION_MS)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "playing")
+      m.assertEqual(m.node.collectorCore.playerState, "playing")
+      m.assertTrue(hasCapturedBitrate(core, 9728000))
+      ' Stale otherwise, for anything that pins a later sample to the break position
+      'bs:disable-next-line
+      m.assertInvalid(m.node.videoTimeAtAdBreakStart)
+    end function
+
+    @it("concludes a post-roll's ad state with the finished the SDK sends after the break")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      m.mockPlayer.currentTimeForTest = 211.5
+      m.mockPlayer.callFunc = playerCallFuncAtTestTime()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onAdBreakFinished()
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ad")
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      adSamples = getSentAdStateSamples(core)
+      m.assertEqual(adSamples.Count(), 1)
+      m.assertEqual(adSamples[0].videoTimeStart, 211500)
+      m.assertEqual(adSamples[0].videoTimeEnd, 211500)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "finished")
+      ' Heartbeats only fire while collectorCore.playerState is "playing"
+      m.assertEqual(m.node.collectorCore.playerState, "finished")
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "none")
+    end function
+
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    @describe("CSAI ad tracking - startup")
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+    @it("excludes a pre-roll break from the video startup time")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      givePrerollStartup(m.node, m.mockPlayer, startupTimer)
+
+      startupTimer.elapsed = 500
+      'bs:disable-next-line
+      onAdBreakStarted()
+      startupTimer.elapsed = 11500
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "stalling"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      startupTimer.elapsed = 12700
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      startupSamples = getSentSamplesInState(core, "startup")
+      m.assertEqual(startupSamples.Count(), 1)
+      m.assertEqual(startupSamples[0].videoStartupTime, 1700)
+      m.assertEqual(getSentAdStateSamples(core).Count(), 1)
+    end function
+
+    @it("keeps the rest of a pre-roll out of the startup time when a play restarts the measurement mid-break")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      givePrerollStartup(m.node, m.mockPlayer, startupTimer)
+      ' Not the first play, so no new startup timeout is armed
+      'bs:disable-next-line
+      m.node.didAttemptPlay = true
+
+      startupTimer.elapsed = 500
+      'bs:disable-next-line
+      onAdBreakStarted()
+
+      ' A play during the pre-roll (e.g. after an ad pause) restarts the measurement
+      'bs:disable-next-line
+      onPlay()
+      restartedTimer = fakeTimespan(0)
+      'bs:disable-next-line
+      m.node.videoStartupTimer = restartedTimer
+
+      restartedTimer.elapsed = 10000
+      'bs:disable-next-line
+      onAdBreakFinished()
+      restartedTimer.elapsed = 11200
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      startupSamples = getSentSamplesInState(core, "startup")
+      m.assertEqual(startupSamples.Count(), 1)
+      m.assertEqual(startupSamples[0].videoStartupTime, 1200)
+    end function
+
+    @it("measures a replay's startup in full after a post-roll")
+    function _()
+      core = stubCollectorCore(m.node)
+      givePlayingSession(m.node)
+      startupTimer = fakeTimespan(90000)
+      giveStartupMeasurement(m.node, startupTimer, true)
+      'bs:disable-next-line
+      m.node.didAttemptPlay = true
+      m.mockPlayer.currentTimeForTest = 211.5
+      m.mockPlayer.callFunc = playerCallFuncAtTestTime()
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+
+      'bs:disable-next-line
+      onAdBreakStarted()
+      startupTimer.elapsed = 120000
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      'bs:disable-next-line
+      onPlay()
+      replayTimer = fakeTimespan(900)
+      'bs:disable-next-line
+      m.node.videoStartupTimer = replayTimer
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      startupSamples = getSentSamplesInState(core, "startup")
+      m.assertEqual(startupSamples.Count(), 1)
+      m.assertEqual(startupSamples[0].videoStartupTime, 900)
+    end function
+
+    @it("opens no startup mark for a post-roll after the content already started")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      givePrerollStartup(m.node, m.mockPlayer, startupTimer)
+
+      startupTimer.elapsed = 1197
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      m.mockPlayer.currentTimeForTest = 211.5
+      m.mockPlayer.adBreakStarted = rafAdBreakEvent()
+      startupTimer.elapsed = 620200
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      m.assertEqual(m.node.startupTimerAtAdBreakBegin, -1)
+
+      startupTimer.elapsed = 650200
+      'bs:disable-next-line
+      onAdBreakFinished()
+      m.mockPlayer.playerState = "finished"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      'bs:disable-next-line
+      m.assertEqual(m.node.adBreakTimeDuringStartup, 0)
+      m.assertEqual(getSentSamplesInState(core, "startup").Count(), 1)
+    end function
+
+    @it("holds off the startup timeout while a pre-roll break is open")
+    function _()
+      core = stubCollectorCore(m.node)
+      startupTimer = fakeTimespan(0)
+      givePrerollStartup(m.node, m.mockPlayer, startupTimer)
+
+      startupTimer.elapsed = 500
+      'bs:disable-next-line
+      onAdBreakStarted()
+      'bs:disable-next-line
+      onVideoStartTimeout()
+
+      m.assertEqual(getSentStateSamples(core).Count(), 0)
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoStartTimeoutTimer.control, "start")
+      'bs:disable-next-line
+      m.node.videoStartTimeoutTimer.control = "stop"
+    end function
+
+    @it("restarts a running startup timeout at the end of a break, and leaves a stopped one stopped")
+    @params("start", 1)
+    @params("stop", 0)
+    function _(controlBeforeBreakEnd, expectedWrites)
+      stubCollectorCore(m.node)
+      'bs:disable-next-line
+      originalTimer = m.node.videoStartTimeoutTimer
+      ' Unlike the Timer's own field, this one also notifies when "start" is written over "start"
+      timer = CreateObject("roSGNode", "Node")
+      timer.addField("control", "string", true)
+      timer.control = controlBeforeBreakEnd
+      'bs:disable-next-line
+      m.node.videoStartTimeoutTimer = timer
+      openCsaiBreak(m.node, 0)
+
+      port = CreateObject("roMessagePort")
+      timer.observeFieldScoped("control", port)
+      'bs:disable-next-line
+      onAdBreakFinished()
+
+      writes = 0
+      while port.GetMessage() <> invalid
+        writes++
+      end while
+      timer.unobserveFieldScoped("control")
+      'bs:disable-next-line
+      m.node.videoStartTimeoutTimer = originalTimer
+
+      m.assertEqual(writes, expectedWrites)
+    end function
+
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    @describe("CSAI ad tracking - teardown")
+    '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+    @it("concludes the ad state and the CSAI break when the source is unloaded mid-break")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+
+      'bs:disable-next-line
+      onSourceUnloaded()
+
+      samples = getSentStateSamples(core)
+      m.assertEqual(samples.Count(), 1)
+      m.assertEqual(samples[0].state, "ad")
+      m.assertEqual(samples[0].videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertNotInvalid(samples[0].played)
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "none")
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ready")
+      m.assertEqual(m.node.collectorCore.playerState, "ready")
+    end function
+
+    @it("stops the startup timeout when destroyed during a pre-roll")
+    function _()
+      stubCollectorCore(m.node)
+      givePrerollStartup(m.node, m.mockPlayer, fakeTimespan(0))
+      'bs:disable-next-line
+      m.node.didAttemptPlay = false
+
+      'bs:disable-next-line
+      onPlay()
+      'bs:disable-next-line
+      onAdBreakStarted()
+      m.mockPlayer.playerState = "playing"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoStartTimeoutTimer.control, "start")
+
+      'bs:disable-next-line
+      destroy()
+
+      'bs:disable-next-line
+      m.assertEqual(m.node.videoStartTimeoutTimer.control, "stop")
+    end function
+
+    @it("lets the next source's ready through after an unload cut a break short")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      m.mockPlayer.callFunc = function(functionName as string, arg = invalid)
+        if functionName = "getConfig" then return { autoplay: true }
+        return invalid
+      end function
+
+      'bs:disable-next-line
+      onSourceUnloaded()
+      sentAtUnload = getSentStateSamples(core).Count()
+
+      m.mockPlayer.playerState = "ready"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      ' Ready → ready concludes nothing; staying in the ad state would have sent the gap as ad time
+      m.assertEqual(getSentStateSamples(core).Count(), sentAtUnload)
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ready")
+    end function
+
+    @it("leaves the ad state when an error cuts a break short without an unload first")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      'bs:disable-next-line
+      m.node.didAttemptPlay = true
+      'bs:disable-next-line
+      m.node.didVideoPlay = true
+      'bs:disable-next-line
+      m.node.pendingErrorSession = invalid
+      m.mockPlayer.error = { code: 1000, message: "network error" }
+      m.mockPlayer.playerState = "error"
+      m.mockPlayer.callFunc = function(functionName as string, arg = invalid)
+        if functionName = "getConfig" then return { autoplay: true }
+        if functionName = "getCurrentTime" then return 0
+        return invalid
+      end function
+
+      'bs:disable-next-line
+      onError()
+
+      'bs:disable-next-line
+      m.assertEqual(m.node.csaiAdPhase, "none")
+      'bs:disable-next-line
+      m.assertEqual(m.node.currentState, "ready")
+      m.assertEqual(m.node.collectorCore.playerState, "ready")
+
+      ' The next source's first state change: staying in the ad state would have sent the gap as ad time
+      m.mockPlayer.playerState = "ready"
+      'bs:disable-next-line
+      onPlayerStateChanged()
+
+      for each sample in getSentStateSamples(core)
+        m.assertNotEqual(sample.state, "ad")
+      end for
+    end function
+
+    @it("reports an open ad state as played ad time, pinned to the break position, on destroy")
+    function _()
+      core = stubCollectorCore(m.node)
+      openCsaiBreak(m.node)
+      'bs:disable-next-line
+      m.node.priorStateBeforeReady = invalid
+
+      'bs:disable-next-line
+      destroy()
+
+      finalSample = getSentStateSamples(core)[0]
+      m.assertEqual(finalSample.state, "ad")
+      m.assertNotInvalid(finalSample.played)
+      m.assertEqual(finalSample.videoTimeStart, MIDROLL_POSITION_MS)
+      m.assertEqual(finalSample.videoTimeEnd, MIDROLL_POSITION_MS)
+      m.assertTrue(core.calledFunctions.internalDestroy = true)
+    end function
+
   end class
 end namespace
+
+'+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+' CSAI helpers
+'+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+' The content position a mid-roll interrupts, as the ad state samples report it
+const MIDROLL_POSITION_MS = 15389
+
+function rafAdBreakEvent()
+  return { type: "adBreakStarted", adBreak: { type: "rafAdBreak", id: "break-1", ads: [] } }
+end function
+
+'Put the collector inside an open CSAI break, in the ad state.
+sub openCsaiBreak(node, videoTimeAtAdBreakStart = MIDROLL_POSITION_MS)
+  node.currentState = "ad"
+  node.playerStateTimer = CreateObject("roTimespan")
+  node.csaiAdPhase = "inBreak"
+  node.videoTimeAtAdBreakStart = videoTimeAtAdBreakStart
+end sub
+
+'A running startup measurement, timed by the given (fake) timespan.
+sub giveStartupMeasurement(node, startupTimer, didVideoPlay = false)
+  node.videoStartupTimer = startupTimer
+  node.videoStartUpTime = -1
+  node.didVideoPlay = didVideoPlay
+end sub
+
+'The ad state samples the collector sent.
+function getSentAdStateSamples(core)
+  return getSentSamplesInState(core, "ad")
+end function
+
+'The samples the collector sent for one state.
+function getSentSamplesInState(core, state)
+  matching = []
+  for each sample in getSentStateSamples(core)
+    if sample.state = state then matching.Push(sample)
+  end for
+  return matching
+end function
+
+'The samples the collector sent, i.e. the updateSample calls that carry a state.
+function getSentStateSamples(core)
+  samples = []
+  for each sample in core.capturedSamples
+    if sample <> invalid and sample.state <> invalid then samples.Push(sample)
+  end for
+  return samples
+end function
+
+function hasCapturedBitrate(core, bitrate)
+  for each sample in core.capturedSamples
+    if sample <> invalid and sample.videoBitrate = bitrate and sample.state = invalid then return true
+  end for
+  return false
+end function
+
+'A player callFunc that reports the content position the device probe's mid-roll interrupted.
+'A player callFunc whose getCurrentTime returns the player's currentTimeForTest field.
+function playerCallFuncAtTestTime()
+  return function(functionName as string, arg = invalid)
+    if functionName = "getCurrentTime" then return m.currentTimeForTest
+    return invalid
+  end function
+end function
+
+'A session about to start with a pre-roll: content has not played and startup is being measured.
+sub givePrerollStartup(node, player, startupTimer)
+  giveStartingUpSession(node, "ready")
+  giveStartupMeasurement(node, startupTimer)
+  player.currentTimeForTest = 0
+  player.callFunc = playerCallFuncAtTestTime()
+  player.adBreakStarted = rafAdBreakEvent()
+end sub
+
+function playerCallFuncAtMidroll()
+  return function(functionName as string, arg = invalid)
+    if functionName = "getCurrentTime" then return MIDROLL_POSITION_MS / 1000
+    return invalid
+  end function
+end function
+
+'A stand-in for roTimespan whose elapsed time the test sets.
+function fakeTimespan(elapsed)
+  return {
+    elapsed: elapsed
+    TotalMilliseconds: function()
+      return m.elapsed
+    end function
+    Mark: function()
+      m.elapsed = 0
+    end function
+  }
+end function
 
 
 '+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -1770,13 +2434,15 @@ end function
 
 'Swap a recording stub in for the collectorCore child node, and return what it records.
 '@param {Object} node - The collector's `m`.
-'@return {Object} - callCount, callOrder, calledFunctions, capturedSamples, capturedMetadata and
-'                   capturedSkipHeartbeatReset, filled in as the collector calls collectorCore.
+'@return {Object} - callCount, callOrder, calls ({name, arg} per call), calledFunctions,
+'                   capturedSamples, capturedMetadata and capturedSkipHeartbeatReset, filled in as
+'                   the collector calls collectorCore.
 function stubCollectorCore(node)
   stub = {
     testContext: {
       callCount: 0
       callOrder: []
+      calls: []
       calledFunctions: {}
       capturedSamples: []
       capturedMetadata: invalid
@@ -1789,6 +2455,7 @@ function stubCollectorCore(node)
     callFunc: function(funcName as string, arg = invalid)
       m.testContext.callCount++
       m.testContext.callOrder.Push(funcName)
+      m.testContext.calls.Push({ name: funcName, arg: arg })
       m.testContext.calledFunctions[funcName] = true
 
       if funcName = "updateSample" then m.testContext.capturedSamples.Push(arg)
